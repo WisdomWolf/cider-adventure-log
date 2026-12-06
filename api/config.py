@@ -15,6 +15,12 @@ class BaseConfig:
     DEBUG = _bool_env('FLASK_DEBUG')
     SESSION_COOKIE_SECURE = False
 
+    # Server-side sessions (Flask-Session); the cookie only holds the session ID.
+    SESSION_TYPE = 'sqlalchemy'
+    SESSION_SQLALCHEMY_TABLE = 'sessions'
+    # Keep the previous behaviour: the cookie lasts until the browser closes.
+    SESSION_PERMANENT = False
+
     AUTHENTIK_ISSUER = os.environ.get('AUTHENTIK_ISSUER')
     AUTHENTIK_CLIENT_ID = os.environ.get('AUTHENTIK_CLIENT_ID')
     AUTHENTIK_CLIENT_SECRET = os.environ.get('AUTHENTIK_CLIENT_SECRET')

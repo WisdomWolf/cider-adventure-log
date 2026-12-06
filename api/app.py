@@ -3,7 +3,7 @@ from flask import Flask
 from .auth import auth_bp, init_oidc
 from .cli import register_cli
 from .config import get_config
-from .extensions import cors, db, login_manager, migrate
+from .extensions import cors, db, login_manager, migrate, server_session
 from .imports import import_bp
 from .routes import main_bp
 
@@ -14,6 +14,8 @@ def create_app():
 
     db.init_app(app)
     migrate.init_app(app, db)
+    app.config['SESSION_SQLALCHEMY'] = db
+    server_session.init_app(app)
     login_manager.init_app(app)
     # CORS is not credentialed: the frontend always talks to the API same-origin
     # (via a dev-server proxy locally, nginx in prod), so no cross-origin cookies.

@@ -10,6 +10,7 @@ dependencies = [
     "flask-login>=0.6.3",
     "flask-migrate~=4.1",
     "flask-pyoidc~=3.14.3",
+    "flask-session[sqlalchemy]~=0.8",
     "flask-sqlalchemy~=3.1",
     "gunicorn>=26.0.0",
     "openpyxl>=3.1.5",
