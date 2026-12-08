@@ -118,6 +118,7 @@
             </span>
           </div>
           <p v-if="rating.comment" class="text-body-2 mt-1" style="white-space: normal;">{{ rating.comment }}</p>
+          <div v-if="cupContext(rating)" class="text-caption text-medium-emphasis font-mono">{{ cupContext(rating) }}</div>
           <div v-if="rating.attributes" class="text-caption text-medium-emphasis font-mono">
             <span v-for="field in ratingAttributeFields" :key="field.key">
               <template v-if="rating.attributes[field.key]">
@@ -167,6 +168,20 @@
                 :type="fieldInputType(field)"
                 clearable
               ></v-text-field>
+              <v-text-field
+                v-if="viewedRating && viewedRating.draw_id"
+                v-model="newRating.draw_grams"
+                label="Dose (g)"
+                type="number"
+                min="0"
+                step="0.1"
+              ></v-text-field>
+              <v-text-field
+                v-if="viewedRating && !viewedRating.draw_id && beverage.type === 'coffee'"
+                v-model="newRating.consumption_location"
+                label="Where"
+                clearable
+              ></v-text-field>
             </v-form>
             <div v-else>
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
@@ -181,6 +196,7 @@
                 </span>
               </div>
               <p v-if="newRating.comment" class="text-body-2" style="white-space: normal;">{{ newRating.comment }}</p>
+              <div v-if="viewedRating && cupContext(viewedRating)" class="text-caption text-medium-emphasis font-mono">{{ cupContext(viewedRating) }}</div>
               <div class="text-caption text-medium-emphasis font-mono">
                 <span v-for="field in ratingAttributeFields" :key="field.key">
                   <template v-if="newRating.attributes[field.key]">
@@ -244,6 +260,13 @@
       </v-card>
     </v-dialog>
 
+    <CupDialog
+      v-model="showCupDialog"
+      :bags="beverage.bags || []"
+      :preset-beverage="beverage"
+      @saved="$emit('refresh-beverage')"
+    />
+
     <BagFormDialog
       v-model="showBagDialog"
       :preset-beverage="beverage"
@@ -259,13 +282,15 @@
   import axios from "@/axios";
   import BeverageForm from "./BeverageForm.vue";
   import BagFormDialog from "./BagFormDialog.vue";
+  import CupDialog from "./CupDialog.vue";
   import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
-  import { BAG_STATUSES, formatGrams, formatShortDate } from "../inventory";
+  import { BAG_STATUSES, daysSince, formatGrams, formatShortDate } from "../inventory";
 
   export default {
     components: {
       BeverageForm,
       BagFormDialog,
+      CupDialog,
     },
     props: {
       beverage: {
@@ -287,6 +312,8 @@
         isEditingRating: false,
         showEditDialog: false,
         showBagDialog: false,
+        showCupDialog: false,
+        viewedRating: null,
         showDeleteRatingDialog: false,
         editingRatingId: null,
         ratingToDelete: null,
@@ -348,53 +375,40 @@
         const pad = (n) => String(n).padStart(2, "0");
         return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
       },
-      lastRoastDateForBeverage() {
-        const withRoastDate = (this.beverage.ratings || [])
-          .filter((r) => r.attributes?.roast_date)
-          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-        return withRoastDate.length ? withRoastDate[0].attributes.roast_date : null;
-      },
-      async defaultCoffeeAttributes() {
-        const attributes = {};
-        try {
-          const { data } = await axios.get("/api/ratings/last-attributes", {
-            params: { type: "coffee" },
-          });
-          for (const key of ["grind_size", "brew_method", "water_ratio", "water_temp_c"]) {
-            if (data?.[key] !== undefined && data[key] !== null) {
-              attributes[key] = data[key];
-            }
-          }
-        } catch (error) {
-          console.error("Error fetching last coffee rating attributes:", error);
-        }
-        const roastDate = this.lastRoastDateForBeverage();
+      // "Roasted Nov 30 · 8d off roast · 16g" for cups from a bag. Older
+      // reviews kept roast date in their attributes, before bags existed.
+      cupContext(rating) {
+        const parts = [];
+        const roastDate = rating.roast_date || rating.attributes?.roast_date;
         if (roastDate) {
-          attributes.roast_date = roastDate;
+          parts.push(`Roasted ${formatShortDate(roastDate)}`);
+          const off = rating.days_off_roast ?? (rating.created_at ? daysSince(roastDate) - daysSince(rating.created_at.slice(0, 10)) : null);
+          if (off !== null) parts.push(`${off}d off roast`);
         }
-        return attributes;
+        if (rating.draw_grams) parts.push(formatGrams(rating.draw_grams));
+        if (rating.consumption_location) parts.push(rating.consumption_location);
+        return parts.join(" · ");
       },
       openAddRating() {
+        if (this.beverage.type === "coffee") {
+          this.showCupDialog = true;
+          return;
+        }
+        this.viewedRating = null;
         this.editingRatingId = null;
         this.newRating = { score: null, comment: "", attributes: {}, taster: null, created_at: this.nowLocalDatetime() };
         this.isEditingRating = true;
         this.showRatingDialog = true;
-
-        if (this.beverage.type === "coffee") {
-          // Populate defaults once fetched rather than blocking the dialog open.
-          this.defaultCoffeeAttributes().then((attributes) => {
-            if (this.isEditingRating && !this.editingRatingId) {
-              this.newRating.attributes = { ...attributes, ...this.newRating.attributes };
-            }
-          });
-        }
       },
       openRatingView(rating) {
+        this.viewedRating = rating;
         this.editingRatingId = rating.id;
         this.newRating = {
           score: rating.score,
           comment: rating.comment || "",
           attributes: { ...(rating.attributes || {}) },
+          draw_grams: rating.draw_grams ?? "",
+          consumption_location: rating.consumption_location || "",
           taster: rating.taster,
           created_at: rating.created_at ? rating.created_at.slice(0, 16) : this.nowLocalDatetime(),
         };

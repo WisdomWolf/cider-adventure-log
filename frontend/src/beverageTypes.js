@@ -2,7 +2,8 @@
 // add/edit form (detailFields) and the add-rating dialog (ratingAttributeFields,
 // which get bundled into Rating.attributes). Add a field here to start
 // tracking it — no backend changes needed for ratingAttributeFields since
-// they're stored as JSON.
+// they're stored as JSON. Coffee roast date lives on the bag (see
+// inventory.js), not on each cup.
 
 export const BEVERAGE_TYPES = {
   cider: {
@@ -37,7 +38,6 @@ export const BEVERAGE_TYPES = {
       { key: "brew_method", label: "Brew Method", type: "text" },
       { key: "water_ratio", label: "Water Ratio", type: "text" },
       { key: "water_temp_c", label: "Water Temp (°C)", type: "number" },
-      { key: "roast_date", label: "Roast Date", type: "date" },
     ],
   },
 };

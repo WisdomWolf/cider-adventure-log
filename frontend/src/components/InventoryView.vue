@@ -4,6 +4,7 @@
       <span class="font-display text-h5 font-weight-bold">Coffee Inventory</span>
       <v-spacer></v-spacer>
       <slot name="actions"></slot>
+      <v-btn variant="tonal" color="primary" prepend-icon="mdi-star-outline" @click="openCup()">Log a cup</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" @click="openAddBag()">Add bag</v-btn>
     </div>
     <div class="text-body-2 text-medium-emphasis mb-4">{{ summary }}</div>
@@ -24,6 +25,7 @@
             :busy="busyBagId === bag.id"
             @transition="transition"
             @draw="quickDraw"
+            @log-cup="openCup"
             @custom-dose="openDose"
             @split="openSplit"
             @history="openHistory"
@@ -78,6 +80,14 @@
         <slot name="bag-form-prepend" v-bind="slotProps"></slot>
       </template>
     </BagFormDialog>
+
+    <CupDialog
+      v-model="cup.open"
+      :bags="bags"
+      :preset-bag-id="cup.bagId"
+      :coffees="coffees"
+      @saved="onCupSaved"
+    />
 
     <!-- Custom dose -->
     <v-dialog v-model="dose.open" max-width="400px">
@@ -182,6 +192,7 @@
 import axios from "@/axios";
 import BagCard from "./BagCard.vue";
 import BagFormDialog from "./BagFormDialog.vue";
+import CupDialog from "./CupDialog.vue";
 import {
   BAG_STATUSES,
   DEFAULT_DOSE_G,
@@ -193,7 +204,7 @@ import {
 const ACTIVE_STATUSES = ["open", "resting", "frozen", "ordered", "wishlist"];
 
 export default {
-  components: { BagCard, BagFormDialog },
+  components: { BagCard, BagFormDialog, CupDialog },
   emits: ["view-beverage"],
   data() {
     return {
@@ -202,6 +213,7 @@ export default {
       loading: false,
       busyBagId: null,
       form: { open: false, bag: null, presetBeverage: null, prefill: null },
+      cup: { open: false, bagId: null },
       dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
       split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
       history: { open: false, bag: null },
@@ -356,6 +368,13 @@ export default {
       } finally {
         this.busyBagId = null;
       }
+    },
+    openCup(bag = null) {
+      this.cup = { open: true, bagId: bag?.id ?? null };
+    },
+    async onCupSaved() {
+      await this.refresh();
+      this.notify("Cup logged");
     },
     quickDraw(bag) {
       this.logDraw(bag, DEFAULT_DOSE_G, nowLocalDatetime());
