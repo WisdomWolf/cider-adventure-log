@@ -17,10 +17,13 @@
         <span class="font-mono text-caption text-medium-emphasis">{{ section.count }}</span>
       </div>
       <v-row dense>
-        <v-col v-for="{ bag, count } in section.cards" :key="bag.id" cols="12" md="6">
+        <v-col v-for="{ bag, count, groupKey, portion } in section.cards" :key="bag.id" cols="12" md="6">
           <BagCard
             :bag="bag"
             :group-count="count"
+            :portion="portion"
+            @toggle-group="toggleGroup(groupKey)"
+            @undo="undo"
             :busy="busyBagId === bag.id"
             @transition="transition"
             @draw="quickDraw"
@@ -55,6 +58,7 @@
                 :bag="bag"
                 :busy="busyBagId === bag.id"
                 @transition="transition"
+                @undo="undo"
                 @history="openHistory"
                 @edit="openEditBag"
                 @delete="confirmDelete"
@@ -212,6 +216,8 @@ export default {
       coffees: [],
       loading: false,
       busyBagId: null,
+      // Portion groups the user has expanded to see each portion on its own.
+      expandedGroups: [],
       form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
       dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
@@ -281,26 +287,48 @@ export default {
     formatDateTime(iso) {
       return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     },
-    // Untouched portions split from the same bag (same weight, nothing drawn,
-    // same status) collapse into one card; its actions act on one of them.
+    // Identical portions split from the same bag (same weight and status,
+    // same dates, nothing drawn) collapse into one card whose actions act on
+    // one of them. A portion whose history differs (e.g. thawed and refrozen)
+    // gets its own card. An expanded group shows every portion separately.
     groupPortions(bags) {
-      const cards = [];
       const groups = new Map();
+      const order = [];
       for (const bag of bags) {
         if (bag.parent_bag_id && !bag.used_g && !bag.child_bag_ids.length) {
-          const key = `${bag.parent_bag_id}:${bag.weight_g}`;
-          if (groups.has(key)) {
-            groups.get(key).count += 1;
-            continue;
+          const key = [bag.parent_bag_id, bag.weight_g, bag.status, bag.frozen_at, bag.thawed_at, bag.opened_at].join("|");
+          if (!groups.has(key)) {
+            groups.set(key, []);
+            order.push({ key });
           }
-          const card = { bag, count: 1 };
-          groups.set(key, card);
-          cards.push(card);
+          groups.get(key).push(bag);
         } else {
-          cards.push({ bag, count: 1 });
+          order.push({ bag });
+        }
+      }
+      const cards = [];
+      for (const item of order) {
+        if (item.bag) {
+          cards.push({ bag: item.bag, count: 1 });
+          continue;
+        }
+        const members = groups.get(item.key);
+        if (members.length === 1) {
+          cards.push({ bag: members[0], count: 1 });
+        } else if (this.expandedGroups.includes(item.key)) {
+          members.forEach((bag, i) => cards.push({
+            bag, count: 1, groupKey: item.key, portion: { index: i + 1, of: members.length },
+          }));
+        } else {
+          cards.push({ bag: members[0], count: members.length, groupKey: item.key });
         }
       }
       return cards;
+    },
+    toggleGroup(key) {
+      const i = this.expandedGroups.indexOf(key);
+      if (i >= 0) this.expandedGroups.splice(i, 1);
+      else this.expandedGroups.push(key);
     },
     sortedBags(bags, status) {
       const key = {
@@ -358,7 +386,23 @@ export default {
       try {
         const { data } = await axios.post(`/api/bags/${bag.id}/transition`, { to, at: nowLocalDatetime() });
         this.replaceBag(data);
-        this.notify(`${this.bagTitle(bag)}: ${transitionLabel(bag.status, to).toLowerCase()}`);
+        this.notify(`${this.bagTitle(bag)}: ${transitionLabel(bag.status, to).toLowerCase()}`, {
+          undo: data.undo ? () => this.undo(data) : null,
+        });
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      } finally {
+        this.busyBagId = null;
+      }
+    },
+    async undo(bag) {
+      if (!bag.undo) return;
+      const label = transitionLabel(bag.undo.from, bag.undo.to).toLowerCase();
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.post(`/api/bags/${bag.id}/undo`);
+        this.replaceBag(data);
+        this.notify(`Undid ${label} · back to ${BAG_STATUSES[data.status].label.toLowerCase()}`);
       } catch (error) {
         this.notify(error.response?.data?.message || error.message, { error: true });
       } finally {

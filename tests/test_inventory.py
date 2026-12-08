@@ -276,3 +276,54 @@ def test_lifecycle_dates_are_days(client, coffee):
     # A full timestamp is accepted and kept as its day.
     bag = client.put(f"/api/bags/{bag['id']}", json={'frozen_at': '2026-11-28T21:15'}).get_json()
     assert bag['frozen_at'] == '2026-11-28'
+
+
+def test_undo_reverses_status_changes_one_at_a_time(client, coffee):
+    bag = make_bag(client, coffee, status='resting', weight_g=340)
+    child = client.post(f"/api/bags/{bag['id']}/split", json={
+        'portions': [{'weight_g': 64}], 'at': '2026-12-01T08:00',
+    }).get_json()['children'][0]
+    assert child['undo'] is None
+
+    # Accidentally thawed, then refrozen.
+    child = client.post(f"/api/bags/{child['id']}/transition", json={'to': 'open', 'at': '2026-12-08T08:00'}).get_json()
+    assert child['undo'] == {'from': 'frozen', 'to': 'open'}
+    child = client.post(f"/api/bags/{child['id']}/transition", json={'to': 'frozen', 'at': '2026-12-08T09:00'}).get_json()
+    assert child['frozen_at'] == '2026-12-08'
+
+    child = client.post(f"/api/bags/{child['id']}/undo").get_json()
+    assert child['status'] == 'open'
+    assert child['frozen_at'] == '2026-12-01'
+    child = client.post(f"/api/bags/{child['id']}/undo").get_json()
+    assert child['status'] == 'frozen'
+    assert child['frozen_at'] == '2026-12-01'
+    assert child['thawed_at'] is None
+    assert child['opened_at'] is None
+    assert child['undo'] is None
+    assert client.post(f"/api/bags/{child['id']}/undo").status_code == 409
+
+
+def test_undo_unlocks_discount_and_keeps_unrelated_edits(client, coffee):
+    _beanz_discount(client)
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'vendor': 'Beanz', 'price': 20}).get_json()
+    bag = client.post(f"/api/bags/{bag['id']}/transition", json={'to': 'ordered', 'at': '2026-12-02'}).get_json()
+    assert bag['discount_pct'] == 25
+    client.put(f"/api/bags/{bag['id']}", json={'notes': 'gift'})
+    bag = client.post(f"/api/bags/{bag['id']}/undo").get_json()
+    assert bag['status'] == 'wishlist'
+    assert bag['ordered_at'] is None
+    assert bag['discount_pct'] is None
+    assert bag['discount_is_auto'] is True
+    assert bag['notes'] == 'gift'
+
+
+def test_undo_not_offered_after_status_edited_elsewhere(client, coffee, app):
+    from api.extensions import db
+    from api.models import Bag
+    bag = make_bag(client, coffee, status='resting')
+    client.post(f"/api/bags/{bag['id']}/transition", json={'to': 'open'})
+    with app.app_context():
+        db.session.get(Bag, bag['id']).status = 'finished'
+        db.session.commit()
+    assert client.get(f"/api/bags/{bag['id']}").get_json()['undo'] is None
+    assert client.post(f"/api/bags/{bag['id']}/undo").status_code == 409

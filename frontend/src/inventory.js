@@ -79,6 +79,11 @@ export function daysSince(isoDate) {
   return Math.round((today - parseLocalDate(isoDate)) / 86400000);
 }
 
+export function daysBetween(fromIso, toIso) {
+  if (!fromIso || !toIso) return null;
+  return Math.round((parseLocalDate(toIso.slice(0, 10)) - parseLocalDate(fromIso.slice(0, 10))) / 86400000);
+}
+
 export function formatShortDate(iso) {
   if (!iso) return "";
   const date = iso.length <= 10 ? parseLocalDate(iso) : new Date(iso);

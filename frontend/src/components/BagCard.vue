@@ -29,6 +29,14 @@
             </template>
             <v-list density="compact">
               <v-list-item
+                v-if="bag.undo"
+                prepend-icon="mdi-undo"
+                :title="`Undo ${transitionLabel(bag.undo.from, bag.undo.to).toLowerCase()}`"
+                :subtitle="`Back to ${statusLabel(bag.undo.from).toLowerCase()}`"
+                @click="$emit('undo', bag)"
+              ></v-list-item>
+              <v-divider v-if="bag.undo"></v-divider>
+              <v-list-item
                 v-for="to in secondaryTransitions"
                 :key="to"
                 :prepend-icon="statusIcon(to)"
@@ -47,9 +55,26 @@
         </div>
 
         <div class="d-flex flex-wrap ga-1 mt-1">
-          <v-chip v-if="groupCount > 1" size="x-small" variant="flat" color="coffee" prepend-icon="mdi-call-split">
-            {{ groupCount }} × {{ formatGrams(bag.weight_g) }} portions
-          </v-chip>
+          <v-chip
+            v-if="groupCount > 1"
+            size="x-small"
+            variant="flat"
+            color="coffee"
+            prepend-icon="mdi-call-split"
+            append-icon="mdi-chevron-down"
+            title="Show each portion"
+            @click="$emit('toggle-group')"
+          >{{ groupCount }} × {{ formatGrams(bag.weight_g) }} portions</v-chip>
+          <v-chip
+            v-else-if="portion"
+            size="x-small"
+            variant="flat"
+            color="coffee"
+            prepend-icon="mdi-call-split"
+            append-icon="mdi-chevron-up"
+            title="Group these portions again"
+            @click="$emit('toggle-group')"
+          >Portion {{ portion.index }} of {{ portion.of }}</v-chip>
           <v-chip v-else-if="bag.parent_bag_id" size="x-small" variant="tonal" prepend-icon="mdi-call-split">Portion</v-chip>
           <v-chip v-if="bag.child_bag_ids.length" size="x-small" variant="tonal" prepend-icon="mdi-call-split">
             {{ bag.child_bag_ids.length }} portion{{ bag.child_bag_ids.length === 1 ? "" : "s" }} split off
@@ -141,6 +166,7 @@ import {
   BAG_TRANSITIONS,
   DEFAULT_DOSE_G,
   PRIMARY_TRANSITION,
+  daysBetween,
   daysSince,
   formatGrams,
   formatShortDate,
@@ -153,8 +179,10 @@ export default {
     busy: { type: Boolean, default: false },
     // Identical portions shown as one card; actions apply to this bag (one of them).
     groupCount: { type: Number, default: 1 },
+    // { index, of } when this portion is shown on its own from an expanded group.
+    portion: { type: Object, default: null },
   },
-  emits: ["transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  emits: ["toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
     return { doseG: DEFAULT_DOSE_G };
   },
@@ -191,7 +219,12 @@ export default {
     infoLines() {
       const bag = this.bag;
       const lines = [];
-      if (bag.roast_date) {
+      // Once a bag has been frozen, days off roast stops meaning much; how long
+      // it rested before going into the freezer is what matters.
+      const rested = daysBetween(bag.roast_date, bag.frozen_at);
+      if (bag.roast_date && rested !== null && rested >= 0) {
+        lines.push(`Roasted ${formatShortDate(bag.roast_date)} · rested ${rested} day${rested === 1 ? "" : "s"} before freezing`);
+      } else if (bag.roast_date) {
         const off = daysSince(bag.roast_date);
         lines.push(`Roasted ${formatShortDate(bag.roast_date)} · ${off}d off roast`);
       }
@@ -200,11 +233,15 @@ export default {
         lines.push(until > 0 ? `Ready in ${until} day${until === 1 ? "" : "s"} (${formatShortDate(bag.ready_on)})` : "Rested · ready to open");
       }
       if (bag.status === "ordered" && bag.ordered_at) lines.push(`Ordered ${formatShortDate(bag.ordered_at)}`);
-      if (bag.status === "frozen" && bag.frozen_at) lines.push(`Frozen ${formatShortDate(bag.frozen_at)}`);
+      if (bag.status === "frozen" && bag.frozen_at) {
+        lines.push(bag.thawed_at
+          ? `Frozen ${formatShortDate(bag.frozen_at)} · thawed ${formatShortDate(bag.thawed_at)} before`
+          : `Frozen ${formatShortDate(bag.frozen_at)}`);
+      }
       if (bag.status === "frozen" && bag.weight_g && !bag.used_g && this.groupCount === 1) lines.push(`${formatGrams(bag.remaining_g)} frozen`);
       if (bag.status === "open" && bag.opened_at) {
         const opened = daysSince(bag.opened_at);
-        lines.push(`Opened ${opened === 0 ? "today" : `${opened}d ago`}`);
+        lines.push(`Opened ${opened === 0 ? "today" : `${opened}d ago`}${bag.thawed_at ? ` · thawed ${formatShortDate(bag.thawed_at)}` : ""}`);
       }
       if (bag.status === "finished" && bag.finished_at) lines.push(`Finished ${formatShortDate(bag.finished_at)}`);
       if (bag.notes) lines.push(bag.notes);
@@ -214,6 +251,9 @@ export default {
   methods: {
     transitionLabel,
     formatGrams,
+    statusLabel(status) {
+      return BAG_STATUSES[status]?.label || status;
+    },
     statusIcon(status) {
       return BAG_STATUSES[status]?.icon;
     },

@@ -292,6 +292,9 @@ class Bag(db.Model):
     thawed_at: Mapped[Optional[date]]
     opened_at: Mapped[Optional[date]]
     finished_at: Mapped[Optional[date]]
+    # Recent status changes, newest last, so a mis-tap can be undone:
+    # [{"from": status, "to": status, "fields": {field: old value}}].
+    undo_stack: Mapped[Optional[list]] = mapped_column(JSON_VARIANT, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
         default=None,
@@ -352,6 +355,13 @@ class Bag(db.Model):
             if discount:
                 self.discount_pct = discount.percent
 
+    def undo_step(self) -> Optional[dict]:
+        """The status change that undo would reverse, if it still applies."""
+        step = (self.undo_stack or [None])[-1]
+        if step and step.get('to') == self.status:
+            return {"from": step.get('from'), "to": step.get('to')}
+        return None
+
     def to_dict(self, include_beverage=True, include_draws=False) -> dict:
         discount = self.effective_discount_pct
         paid = None
@@ -387,6 +397,7 @@ class Bag(db.Model):
             "created_at": _iso(self.created_at),
             "draw_count": len(self.draws),
             "last_draw_at": _iso(self.draws[-1].at) if self.draws else None,
+            "undo": self.undo_step(),
         }
         if include_beverage:
             data["beverage"] = {

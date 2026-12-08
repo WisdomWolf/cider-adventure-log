@@ -112,6 +112,26 @@ def _stamp_transition(bag, to, at):
     bag.status = to
 
 
+# Fields a status change can touch, and so what undo puts back.
+_UNDO_FIELDS = _LIFECYCLE_FIELDS + ('discount_pct',)
+_UNDO_DEPTH = 10
+
+
+def _undo_value(value):
+    return value.isoformat() if isinstance(value, date) else value
+
+
+def _transition_with_undo(bag, to, at):
+    """Changes status and remembers what it changed so undo can reverse it."""
+    before = {f: getattr(bag, f) for f in _UNDO_FIELDS}
+    from_status = bag.status
+    _stamp_transition(bag, to, at)
+    changed = {f: _undo_value(v) for f, v in before.items() if getattr(bag, f) != v}
+    stack = list(bag.undo_stack or [])
+    stack.append({"from": from_status, "to": to, "fields": changed})
+    bag.undo_stack = stack[-_UNDO_DEPTH:]
+
+
 def _get_bag(bag_id):
     return db.session.get(Bag, bag_id)
 
@@ -216,7 +236,30 @@ def transition_bag(bag_id):
         at = parse_datetime(data.get('at')) or datetime.now()
     except BadRequest as e:
         return _error(str(e))
-    _stamp_transition(bag, to, at)
+    _transition_with_undo(bag, to, at)
+    db.session.commit()
+    return jsonify(bag.to_dict())
+
+
+@inventory_bp.route('/bags/<int:bag_id>/undo', methods=['POST'])
+@login_required
+def undo_transition(bag_id):
+    """Reverses the bag's last status change: its old status comes back along
+    with the dates (and locked-in discount) that change had set."""
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    if not bag.undo_step():
+        return _error("There's nothing to undo on this bag.", 409)
+    stack = list(bag.undo_stack)
+    step = stack.pop()
+    for field, value in (step.get('fields') or {}).items():
+        if field in _LIFECYCLE_FIELDS:
+            value = parse_date(value, field)
+        if field in _UNDO_FIELDS:
+            setattr(bag, field, value)
+    bag.status = step['from']
+    bag.undo_stack = stack or None
     db.session.commit()
     return jsonify(bag.to_dict())
 
