@@ -8,46 +8,6 @@
         </v-btn>
       </v-card-title>
       <v-card-text>
-        <!-- Fill everything in from a product page -->
-        <div v-if="!isEdit" class="mb-2">
-          <div class="d-flex ga-2 align-start">
-            <v-text-field
-              v-model="lookupUrl"
-              label="Paste a product link"
-              placeholder="https://…"
-              prepend-inner-icon="mdi-link-variant"
-              type="url"
-              clearable
-              :disabled="looking"
-              @keyup.enter="lookup()"
-            ></v-text-field>
-            <v-btn
-              color="primary"
-              variant="tonal"
-              height="48"
-              :loading="looking"
-              :disabled="!lookupUrl"
-              @click="lookup()"
-            >Look up</v-btn>
-          </div>
-          <v-alert v-if="lookupNote" :type="lookupNote.type" variant="tonal" density="compact" class="mt-n2 mb-3">
-            {{ lookupNote.text }}
-          </v-alert>
-          <div v-if="variants.length > 1" class="mt-n1 mb-4">
-            <div class="text-caption text-medium-emphasis mb-1">Size</div>
-            <div class="d-flex flex-wrap ga-1">
-              <v-chip
-                v-for="(variant, i) in variants"
-                :key="i"
-                size="small"
-                color="coffee"
-                :variant="Number(form.weight_g) === variant.weight_g && Number(form.price) === variant.price ? 'flat' : 'tonal'"
-                @click="chooseVariant(variant)"
-              >{{ variantLabel(variant) }}</v-chip>
-            </div>
-          </div>
-        </div>
-
         <!-- Coffee: fixed when editing, pick existing or create new when adding -->
         <template v-if="isEdit || presetBeverage">
           <div class="mb-4">
@@ -60,6 +20,9 @@
             <v-btn value="existing" size="small">Existing coffee</v-btn>
             <v-btn value="new" size="small">New coffee</v-btn>
           </v-btn-toggle>
+          <v-alert v-if="lookupNote" :type="lookupNote.type" variant="tonal" density="compact" class="mb-3">
+            {{ lookupNote.text }}
+          </v-alert>
           <v-autocomplete
             v-if="coffeeMode === 'existing'"
             v-model="form.beverage_id"
@@ -69,6 +32,27 @@
             auto-select-first
           ></v-autocomplete>
           <template v-else>
+            <!-- Fill everything in from a product page -->
+            <div class="d-flex ga-2 align-start">
+              <v-text-field
+                v-model="lookupUrl"
+                label="Product link"
+                placeholder="https://…"
+                prepend-inner-icon="mdi-link-variant"
+                type="url"
+                clearable
+                :disabled="looking"
+                @keyup.enter="lookup()"
+              ></v-text-field>
+              <v-btn
+                color="primary"
+                variant="tonal"
+                height="48"
+                :loading="looking"
+                :disabled="!lookupUrl"
+                @click="lookup()"
+              >Look up</v-btn>
+            </div>
             <v-combobox v-model="form.newBrand" :items="brands" label="Roaster" :rules="[required]"></v-combobox>
             <v-text-field v-model="form.newName" label="Coffee name" :rules="[required]"></v-text-field>
             <template v-for="field in coffeeDetailFields" :key="field.key">
@@ -92,6 +76,29 @@
           :items="startStatusOptions"
           label="Where is it now?"
         ></v-select>
+        <template v-if="visibleDateFields.length">
+          <div class="text-caption text-medium-emphasis mb-2">
+            {{ isEdit ? "When it happened" : "When it happened (leave blank for today)" }}
+          </div>
+          <div class="date-grid">
+            <v-text-field
+              v-for="field in visibleDateFields"
+              :key="field.key"
+              v-model="form[field.key]"
+              :label="field.label"
+              type="date"
+              clearable
+            ></v-text-field>
+          </div>
+        </template>
+        <v-btn
+          v-if="hiddenDateCount"
+          variant="text"
+          size="small"
+          prepend-icon="mdi-calendar-plus"
+          class="mt-n2 mb-2"
+          @click="showAllDates = true"
+        >More dates</v-btn>
 
         <v-combobox v-model="form.vendor" :items="vendors" label="Bought from" clearable></v-combobox>
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
@@ -112,7 +119,20 @@
         </div>
         <div v-if="discountHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ discountHint }}</div>
         <v-text-field v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
-        <div class="d-flex flex-wrap ga-1 mt-n3 mb-4">
+        <div v-if="variants.length > 1" class="mt-n3 mb-3">
+          <div class="text-caption text-medium-emphasis mb-1">Sizes on the product page</div>
+          <div class="d-flex flex-wrap ga-1">
+            <v-chip
+              v-for="(variant, i) in variants"
+              :key="i"
+              size="small"
+              color="coffee"
+              :variant="Number(form.weight_g) === variant.weight_g && Number(form.price) === variant.price ? 'flat' : 'tonal'"
+              @click="chooseVariant(variant)"
+            >{{ variantLabel(variant) }}</v-chip>
+          </div>
+        </div>
+        <div v-else class="d-flex flex-wrap ga-1 mt-n3 mb-4">
           <v-chip
             v-for="size in bagSizes"
             :key="size.grams"
@@ -125,7 +145,7 @@
 
         <div class="d-flex ga-3">
           <v-text-field v-model="form.roast_date" label="Roast date" type="date" clearable></v-text-field>
-          <v-text-field v-model="form.rest_days" label="Rest (days)" type="number" min="0"></v-text-field>
+          <v-text-field v-model="form.rest_days" label="Rest (days)" type="number" min="0" class="flex-grow-0" style="width: 120px;"></v-text-field>
         </div>
         <div class="d-flex flex-wrap ga-1 mt-n3 mb-4">
           <v-chip
@@ -137,23 +157,10 @@
             @click="form.rest_days = days"
           >{{ days }}d</v-chip>
         </div>
+        <div v-if="restHint" class="text-caption text-medium-emphasis mt-n2 mb-4">{{ restHint }}</div>
 
         <v-textarea v-model="form.notes" label="Notes" rows="2" auto-grow clearable></v-textarea>
 
-        <v-expansion-panels v-if="isEdit" variant="accordion" class="mb-2">
-          <v-expansion-panel title="Dates">
-            <v-expansion-panel-text>
-              <v-text-field
-                v-for="field in timestampFields"
-                :key="field.key"
-                v-model="form[field.key]"
-                :label="field.label"
-                type="datetime-local"
-                clearable
-              ></v-text-field>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-        </v-expansion-panels>
 
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
       </v-card-text>
@@ -170,6 +177,18 @@
 import axios from "@/axios";
 import { BEVERAGE_TYPES } from "../beverageTypes";
 import { BAG_SIZES, BAG_STATUSES, REST_DAY_PRESETS, matchVendorDiscount } from "../inventory";
+
+// Dates each status implies the bag has been through (the rest — e.g. a
+// frozen-then-thawed open bag — are behind "Other dates").
+const STATUS_DATES = {
+  wishlist: [],
+  ordered: ["ordered_at"],
+  resting: ["ordered_at", "received_at"],
+  frozen: ["ordered_at", "received_at", "frozen_at"],
+  open: ["ordered_at", "received_at", "opened_at"],
+  finished: ["ordered_at", "received_at", "opened_at", "finished_at"],
+  cancelled: ["ordered_at"],
+};
 
 const TIMESTAMP_FIELDS = [
   { key: "ordered_at", label: "Ordered" },
@@ -197,6 +216,7 @@ function emptyForm() {
     roast_date: "",
     rest_days: "",
     notes: "",
+    ...Object.fromEntries(TIMESTAMP_FIELDS.map(({ key }) => [key, ""])),
   };
 }
 
@@ -231,6 +251,7 @@ export default {
       lookupNote: null,
       variants: [],
       vendorDiscounts: [],
+      showAllDates: false,
       bagSizes: BAG_SIZES,
       restPresets: REST_DAY_PRESETS,
       timestampFields: TIMESTAMP_FIELDS,
@@ -254,6 +275,43 @@ export default {
     },
     coffeeDetailFields() {
       return BEVERAGE_TYPES.coffee.detailFields;
+    },
+    currentStatus() {
+      return this.isEdit ? this.bag.status : this.form.status;
+    },
+    visibleDateFields() {
+      let implied = STATUS_DATES[this.currentStatus] || [];
+      // A new bag that's already in the house rarely needs its order date.
+      if (!this.isEdit && this.currentStatus !== "ordered") implied = implied.filter((key) => key !== "ordered_at");
+      return TIMESTAMP_FIELDS.filter(({ key }) => {
+        if (this.showAllDates || implied.includes(key)) return true;
+        return Boolean(this.isEdit && this.bag[key]);
+      });
+    },
+    hiddenDateCount() {
+      if (this.currentStatus === "wishlist") return 0;
+      return TIMESTAMP_FIELDS.length - this.visibleDateFields.length;
+    },
+    restHint() {
+      const roast = this.form.roast_date;
+      if (!roast) return this.form.rest_days !== "" ? "Days to rest after roasting before opening" : "";
+      const day = 86400000;
+      const roastMs = new Date(`${roast}T00:00`).getTime();
+      const parts = [];
+      const rest = Number(this.form.rest_days);
+      if (this.form.rest_days !== "" && rest >= 0) {
+        const ready = new Date(roastMs + rest * day);
+        parts.push(`Ready to open ${ready.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`);
+      }
+      const restedUntil = (key) => {
+        const value = this.form[key];
+        return value ? Math.round((new Date(`${value.slice(0, 10)}T00:00`).getTime() - roastMs) / day) : null;
+      };
+      const frozen = restedUntil("frozen_at");
+      const opened = restedUntil("opened_at");
+      if (frozen !== null) parts.push(`frozen ${frozen}d off roast`);
+      if (opened !== null) parts.push(`opened ${opened}d off roast`);
+      return parts.join(" · ");
     },
     autoDiscount() {
       // A bag already bought keeps whatever discount it was saved with.
@@ -305,6 +363,7 @@ export default {
       this.lookupUrl = "";
       this.lookupNote = null;
       this.variants = [];
+      this.showAllDates = false;
       this.form = emptyForm();
       this.coffeeMode = this.coffees.length ? "existing" : "new";
       if (this.bag) {
@@ -312,11 +371,12 @@ export default {
           this.form[key] = this.bag[key] ?? "";
         }
         for (const { key } of TIMESTAMP_FIELDS) {
-          this.form[key] = this.bag[key] ? this.bag[key].slice(0, 16) : "";
+          this.form[key] = this.bag[key] ? this.bag[key].slice(0, 10) : "";
         }
       }
       if (this.prefill) this.applyPrefill(this.prefill);
       if (this.autoLookup && !this.bag) {
+        this.coffeeMode = "new";
         this.lookupUrl = this.autoLookup.url || "";
         this.lookup(this.autoLookup.page);
       }
@@ -423,9 +483,14 @@ export default {
       for (const key of ["vendor", "url", "price", "discount_pct", "weight_g", "roast_date", "rest_days", "notes"]) {
         payload[key] = this.form[key] === "" ? null : this.form[key];
       }
-      if (this.isEdit) {
-        for (const { key } of TIMESTAMP_FIELDS) {
-          payload[key] = this.form[key] || null;
+      for (const { key } of TIMESTAMP_FIELDS) {
+        const value = this.form[key] || null;
+        const original = this.isEdit ? this.bag[key] : null;
+        if (this.isEdit) {
+          // Keep the original time of day unless the date itself changed.
+          payload[key] = value && original && original.slice(0, 10) === value ? original : value;
+        } else if (value && this.visibleDateFields.some((f) => f.key === key)) {
+          payload[key] = value;
         }
       }
       return payload;
@@ -470,3 +535,11 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.date-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  column-gap: 12px;
+}
+</style>
