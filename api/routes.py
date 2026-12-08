@@ -6,6 +6,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 
 from .extensions import db
+from .inventory import BadRequest, attach_review_draw
 from .models import BEVERAGE_TYPES, Barcode, Beverage, Rating
 
 main_bp = Blueprint('main', __name__)
@@ -146,7 +147,7 @@ def add_beverage():
         db.session.add(new_barcode)
 
     db.session.commit()
-    return jsonify({"message": "Beverage added successfully!"}), 201
+    return jsonify({"message": "Beverage added successfully!", "id": beverage.id}), 201
 
 
 @main_bp.route('/api/beverages/<int:beverage_id>/ratings', methods=['POST'])
@@ -175,8 +176,14 @@ def add_rating(beverage_id):
         beverage_id=beverage_id,
         user_id=current_user.id,
         attributes=attributes,
+        consumption_location=data.get('consumption_location') or None,
         **({"created_at": created_at} if created_at else {}),
     )
+    try:
+        attach_review_draw(rating, beverage_id, data, created_at)
+    except BadRequest as e:
+        db.session.rollback()
+        return jsonify({"message": str(e)}), 400
     db.session.add(rating)
     db.session.commit()
 
@@ -201,8 +208,33 @@ def update_rating(rating_id):
     rating.score = score
     rating.comment = data.get('comment', '')
     rating.attributes = data.get('attributes') or None
+    if 'consumption_location' in data:
+        rating.consumption_location = data.get('consumption_location') or None
     if created_at:
         rating.created_at = created_at
+
+    # Re-pointing a review at a different bag/dose, or detaching it from
+    # inventory. A dose created by the original review stays logged.
+    if any(key in data for key in ('draw_id', 'bag_id')):
+        current = rating.draw
+        wanted_draw = data.get('draw_id')
+        wanted_bag = data.get('bag_id')
+        unchanged = (
+            (wanted_draw and current and current.id == wanted_draw)
+            or (not wanted_draw and wanted_bag and current and current.bag_id == wanted_bag)
+        )
+        if not unchanged:
+            rating.draw = None
+            try:
+                attach_review_draw(rating, rating.beverage_id, data, created_at or rating.created_at)
+            except BadRequest as e:
+                db.session.rollback()
+                return jsonify({"message": str(e)}), 400
+    if rating.draw and data.get('draw_grams') not in (None, ''):
+        try:
+            rating.draw.grams = float(data['draw_grams'])
+        except (TypeError, ValueError):
+            return jsonify({"message": "Invalid draw_grams."}), 400
     db.session.commit()
 
     return jsonify({"message": "Rating updated successfully!"}), 200

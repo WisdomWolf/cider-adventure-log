@@ -1,5 +1,5 @@
 import base64
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from flask_login import UserMixin
@@ -51,6 +51,10 @@ class Beverage(db.Model):
     )
 
     ratings: Mapped[list["Rating"]] = db.relationship(back_populates='beverage')
+    bags: Mapped[list["Bag"]] = db.relationship(
+        back_populates='beverage',
+        cascade="all, delete-orphan"
+    )
     barcodes: Mapped[list["Barcode"]] = db.relationship(
         back_populates='beverage',
         cascade="all, delete-orphan"
@@ -95,16 +99,12 @@ class Beverage(db.Model):
             "description": self.description,
             "image": image_base64,
             "ratings": [
-                {
-                    "id": r.id,
-                    "score": r.score,
-                    "comment": r.comment,
-                    "attributes": r.attributes,
-                    "user_id": r.user_id,
-                    "taster": r.user.display_name or r.user.email,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
-                }
+                r.to_dict()
                 for r in self.ratings
+            ],
+            "bags": [
+                b.to_dict(include_beverage=False)
+                for b in sorted(self.bags, key=lambda b: b.created_at or datetime.min, reverse=True)
             ],
             "details": self.type_details(),
         })
@@ -199,6 +199,13 @@ class Rating(db.Model):
     consumption_location: Mapped[Optional[str]]
     consumption_method: Mapped[Optional[str]]
     attributes: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON_VARIANT, nullable=True)
+    # The cup this review is about, when it came out of a tracked bag. Null for
+    # reviews of things not in inventory (cafe cups, samples) and for cider/whiskey.
+    draw_id: Mapped[Optional[int]] = mapped_column(
+        db.ForeignKey('draw.id', ondelete='SET NULL'),
+        nullable=True,
+        unique=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
         default=None,
@@ -207,3 +214,183 @@ class Rating(db.Model):
 
     beverage: Mapped["Beverage"] = db.relationship(back_populates="ratings")
     user: Mapped["User"] = db.relationship(back_populates="ratings")
+    draw: Mapped[Optional["Draw"]] = db.relationship(back_populates="rating")
+
+    def to_dict(self) -> dict:
+        bag = self.draw.bag if self.draw else None
+        roast_date = bag.roast_date if bag else None
+        days_off_roast = None
+        if roast_date and self.created_at:
+            days_off_roast = (self.created_at.date() - roast_date).days
+        return {
+            "id": self.id,
+            "score": self.score,
+            "comment": self.comment,
+            "attributes": self.attributes,
+            "consumption_location": self.consumption_location,
+            "user_id": self.user_id,
+            "taster": self.user.display_name or self.user.email,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "draw_id": self.draw_id,
+            "draw_grams": self.draw.grams if self.draw else None,
+            "bag_id": bag.id if bag else None,
+            "roast_date": roast_date.isoformat() if roast_date else None,
+            "days_off_roast": days_off_roast,
+        }
+
+
+# Bag lifecycle. Each status maps to the statuses it may move to next.
+BAG_TRANSITIONS = {
+    "wishlist": {"ordered", "resting", "frozen", "open", "cancelled"},
+    "ordered": {"resting", "frozen", "open", "cancelled", "wishlist"},
+    "resting": {"frozen", "open", "finished"},
+    "frozen": {"resting", "open", "finished"},
+    "open": {"frozen", "finished"},
+    "finished": {"open"},
+    "cancelled": {"wishlist"},
+}
+BAG_STATUSES = tuple(BAG_TRANSITIONS)
+# Statuses in which the coffee is physically in the house.
+IN_HAND_STATUSES = {"resting", "frozen", "open"}
+
+
+def _iso(value):
+    return value.isoformat() if value else None
+
+
+class Bag(db.Model):
+    """A physical bag of coffee (or a wished-for one), from wishlist through
+    to finished. Splitting a bag creates child bags (e.g. decaf portioned into
+    jars for the freezer) whose weight comes out of the parent."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    beverage_id: Mapped[int] = mapped_column(
+        db.ForeignKey('beverage.id', ondelete='CASCADE'),
+        nullable=False,
+        index=True
+    )
+    parent_bag_id: Mapped[Optional[int]] = mapped_column(
+        db.ForeignKey('bag.id'),
+        nullable=True,
+        index=True
+    )
+    status: Mapped[str] = mapped_column(nullable=False, default="wishlist", index=True)
+    vendor: Mapped[Optional[str]]
+    url: Mapped[Optional[str]]
+    price: Mapped[Optional[float]]
+    weight_g: Mapped[Optional[float]]
+    roast_date: Mapped[Optional[date]]
+    rest_days: Mapped[Optional[int]]
+    notes: Mapped[Optional[str]]
+    ordered_at: Mapped[Optional[datetime]]
+    received_at: Mapped[Optional[datetime]]
+    frozen_at: Mapped[Optional[datetime]]
+    thawed_at: Mapped[Optional[datetime]]
+    opened_at: Mapped[Optional[datetime]]
+    finished_at: Mapped[Optional[datetime]]
+    created_at: Mapped[datetime] = mapped_column(
+        insert_default=func.now(),
+        default=None,
+        nullable=True
+    )
+
+    beverage: Mapped["Beverage"] = db.relationship(back_populates="bags")
+    parent: Mapped[Optional["Bag"]] = db.relationship(
+        back_populates="children",
+        remote_side="Bag.id"
+    )
+    children: Mapped[list["Bag"]] = db.relationship(back_populates="parent")
+    draws: Mapped[list["Draw"]] = db.relationship(
+        back_populates="bag",
+        cascade="all, delete-orphan",
+        order_by="Draw.at"
+    )
+
+    @property
+    def used_g(self) -> float:
+        return sum(d.grams for d in self.draws)
+
+    @property
+    def split_g(self) -> float:
+        return sum(c.weight_g or 0 for c in self.children)
+
+    @property
+    def remaining_g(self) -> Optional[float]:
+        if self.weight_g is None:
+            return None
+        return max(self.weight_g - self.used_g - self.split_g, 0)
+
+    @property
+    def ready_on(self) -> Optional[date]:
+        if self.roast_date and self.rest_days is not None:
+            return self.roast_date + timedelta(days=self.rest_days)
+        return None
+
+    def to_dict(self, include_beverage=True, include_draws=False) -> dict:
+        data = {
+            "id": self.id,
+            "beverage_id": self.beverage_id,
+            "parent_bag_id": self.parent_bag_id,
+            "child_bag_ids": [c.id for c in self.children],
+            "status": self.status,
+            "vendor": self.vendor,
+            "url": self.url,
+            "price": self.price,
+            "weight_g": self.weight_g,
+            "used_g": self.used_g,
+            "split_g": self.split_g,
+            "remaining_g": self.remaining_g,
+            "roast_date": _iso(self.roast_date),
+            "rest_days": self.rest_days,
+            "ready_on": _iso(self.ready_on),
+            "notes": self.notes,
+            "ordered_at": _iso(self.ordered_at),
+            "received_at": _iso(self.received_at),
+            "frozen_at": _iso(self.frozen_at),
+            "thawed_at": _iso(self.thawed_at),
+            "opened_at": _iso(self.opened_at),
+            "finished_at": _iso(self.finished_at),
+            "created_at": _iso(self.created_at),
+            "draw_count": len(self.draws),
+            "last_draw_at": _iso(self.draws[-1].at) if self.draws else None,
+        }
+        if include_beverage:
+            data["beverage"] = {
+                "id": self.beverage.id,
+                "type": self.beverage.type,
+                "brand": self.beverage.brand,
+                "name": self.beverage.name,
+                "has_image": self.beverage.image is not None,
+                "details": self.beverage.type_details(),
+            }
+        if include_draws:
+            data["draws"] = [d.to_dict() for d in self.draws]
+        return data
+
+
+class Draw(db.Model):
+    """Coffee taken out of a bag, one dose at a time. Logged on its own with
+    one tap, or created alongside a review."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bag_id: Mapped[int] = mapped_column(
+        db.ForeignKey('bag.id', ondelete='CASCADE'),
+        nullable=False,
+        index=True
+    )
+    user_id: Mapped[int] = mapped_column(db.ForeignKey('user.id'), nullable=False)
+    grams: Mapped[float] = mapped_column(nullable=False)
+    at: Mapped[datetime] = mapped_column(insert_default=func.now(), default=None, nullable=False)
+
+    bag: Mapped["Bag"] = db.relationship(back_populates="draws")
+    user: Mapped["User"] = db.relationship()
+    rating: Mapped[Optional["Rating"]] = db.relationship(back_populates="draw")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "bag_id": self.bag_id,
+            "user_id": self.user_id,
+            "user": self.user.display_name or self.user.email,
+            "grams": self.grams,
+            "at": _iso(self.at),
+            "rating_id": self.rating.id if self.rating else None,
+        }
