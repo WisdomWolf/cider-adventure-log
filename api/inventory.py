@@ -1,0 +1,364 @@
+"""Coffee bag inventory: bags move wishlist → ordered → resting → frozen →
+open → finished, and draws record coffee taken out of a bag (one dose at a
+time) so remaining grams can be tracked without writing a review."""
+from datetime import date, datetime
+
+from flask import Blueprint, jsonify, request
+from flask_login import current_user, login_required
+
+from .extensions import db
+from .models import BAG_STATUSES, BAG_TRANSITIONS, Bag, Beverage, Draw
+
+inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
+
+DEFAULT_DOSE_G = 16.0
+
+# Fields the client may set directly when creating or editing a bag.
+_TEXT_FIELDS = ('vendor', 'url', 'notes')
+_FLOAT_FIELDS = ('price', 'weight_g')
+_INT_FIELDS = ('rest_days',)
+_DATE_FIELDS = ('roast_date',)
+_DATETIME_FIELDS = (
+    'ordered_at', 'received_at', 'frozen_at', 'thawed_at', 'opened_at', 'finished_at',
+)
+
+
+class BadRequest(ValueError):
+    pass
+
+
+def _error(message, status=400):
+    return jsonify({"message": message}), status
+
+
+def parse_datetime(raw, field='at'):
+    """Accepts a naive 'YYYY-MM-DDTHH:MM' (what <input type=datetime-local>
+    sends) or any ISO datetime. Times are stored naive in the browser's local
+    time, matching how review timestamps are handled."""
+    if raw in (None, ''):
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"Invalid {field}: {raw!r}")
+
+
+def parse_date(raw, field):
+    if raw in (None, ''):
+        return None
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        raise BadRequest(f"Invalid {field}: {raw!r}")
+
+
+def _number(raw, field, cast):
+    if raw in (None, ''):
+        return None
+    try:
+        value = cast(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"Invalid {field}: {raw!r}")
+    if value < 0:
+        raise BadRequest(f"{field} cannot be negative.")
+    return value
+
+
+def _apply_bag_fields(bag, data):
+    for field in _TEXT_FIELDS:
+        if field in data:
+            value = data[field]
+            setattr(bag, field, value.strip() if isinstance(value, str) and value.strip() else None)
+    for field in _FLOAT_FIELDS:
+        if field in data:
+            setattr(bag, field, _number(data[field], field, float))
+    for field in _INT_FIELDS:
+        if field in data:
+            setattr(bag, field, _number(data[field], field, int))
+    for field in _DATE_FIELDS:
+        if field in data:
+            setattr(bag, field, parse_date(data[field], field))
+    for field in _DATETIME_FIELDS:
+        if field in data:
+            setattr(bag, field, parse_datetime(data[field], field))
+
+
+def _stamp_transition(bag, to, at):
+    """Records when a bag reached a status. Arriving in the house for the
+    first time (resting, frozen or open straight from wishlist/ordered) also
+    stamps received_at; leaving the freezer stamps thawed_at."""
+    from_status = bag.status
+    if to == 'ordered':
+        bag.ordered_at = at
+    if to in ('resting', 'frozen', 'open') and from_status in ('wishlist', 'ordered'):
+        bag.received_at = bag.received_at or at
+    if from_status == 'frozen' and to in ('resting', 'open'):
+        bag.thawed_at = at
+    if to == 'frozen':
+        bag.frozen_at = at
+    if to == 'open':
+        bag.opened_at = bag.opened_at or at
+    if to == 'finished':
+        bag.finished_at = at
+    if from_status == 'finished' and to == 'open':
+        bag.finished_at = None
+    bag.status = to
+
+
+def _get_bag(bag_id):
+    return db.session.get(Bag, bag_id)
+
+
+@inventory_bp.route('/bags', methods=['GET'])
+@login_required
+def list_bags():
+    query = Bag.query
+    if statuses := request.args.get('status'):
+        query = query.filter(Bag.status.in_(statuses.split(',')))
+    if beverage_id := request.args.get('beverage_id', type=int):
+        query = query.filter(Bag.beverage_id == beverage_id)
+    bags = query.order_by(Bag.created_at.desc(), Bag.id.desc()).all()
+    return jsonify([b.to_dict() for b in bags])
+
+
+@inventory_bp.route('/bags/<int:bag_id>', methods=['GET'])
+@login_required
+def get_bag(bag_id):
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    return jsonify(bag.to_dict(include_draws=True))
+
+
+@inventory_bp.route('/bags', methods=['POST'])
+@login_required
+def create_bag():
+    data = request.get_json(silent=True) or {}
+    beverage = db.session.get(Beverage, data.get('beverage_id') or 0)
+    if not beverage:
+        return _error("A valid beverage_id is required.")
+    if beverage.type != 'coffee':
+        return _error("Inventory tracking is only available for coffee.")
+
+    status = data.get('status') or 'wishlist'
+    if status not in BAG_STATUSES:
+        return _error(f"Invalid status: {status!r}")
+
+    bag = Bag(beverage=beverage)
+    try:
+        _apply_bag_fields(bag, data)
+        at = parse_datetime(data.get('at')) or datetime.now()
+    except BadRequest as e:
+        return _error(str(e))
+    # Walk the new bag into its starting status so the usual timestamps get set
+    # (e.g. adding a bag straight to "open" stamps received_at and opened_at),
+    # without overwriting any timestamps the client supplied explicitly.
+    bag.status = 'wishlist'
+    if status != 'wishlist':
+        explicit = {f: getattr(bag, f) for f in _DATETIME_FIELDS}
+        _stamp_transition(bag, status, at)
+        for field, value in explicit.items():
+            if value is not None:
+                setattr(bag, field, value)
+
+    db.session.add(bag)
+    db.session.commit()
+    return jsonify(bag.to_dict()), 201
+
+
+@inventory_bp.route('/bags/<int:bag_id>', methods=['PUT'])
+@login_required
+def update_bag(bag_id):
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        _apply_bag_fields(bag, data)
+    except BadRequest as e:
+        return _error(str(e))
+    db.session.commit()
+    return jsonify(bag.to_dict())
+
+
+@inventory_bp.route('/bags/<int:bag_id>', methods=['DELETE'])
+@login_required
+def delete_bag(bag_id):
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    if bag.children:
+        return _error("Delete this bag's split portions first.", 409)
+    db.session.delete(bag)
+    db.session.commit()
+    return jsonify({"message": "Bag deleted."})
+
+
+@inventory_bp.route('/bags/<int:bag_id>/transition', methods=['POST'])
+@login_required
+def transition_bag(bag_id):
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    data = request.get_json(silent=True) or {}
+    to = data.get('to')
+    if to not in BAG_TRANSITIONS.get(bag.status, set()):
+        return _error(f"Can't move a bag from {bag.status!r} to {to!r}.")
+    try:
+        at = parse_datetime(data.get('at')) or datetime.now()
+    except BadRequest as e:
+        return _error(str(e))
+    _stamp_transition(bag, to, at)
+    db.session.commit()
+    return jsonify(bag.to_dict())
+
+
+@inventory_bp.route('/bags/<int:bag_id>/split', methods=['POST'])
+@login_required
+def split_bag(bag_id):
+    """Splits portions off a bag, e.g. three 64g jars of decaf for the
+    freezer. Each portion becomes a child bag; its weight comes out of the
+    parent's remaining grams."""
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    if bag.status not in ('resting', 'frozen', 'open'):
+        return _error("Only bags you have on hand can be split.")
+
+    data = request.get_json(silent=True) or {}
+    portions = data.get('portions') or []
+    if not portions:
+        return _error("At least one portion is required.")
+
+    try:
+        weights = []
+        for portion in portions:
+            weight = _number(portion.get('weight_g'), 'weight_g', float)
+            if not weight:
+                raise BadRequest("Each portion needs a weight greater than 0.")
+            status = portion.get('status') or 'frozen'
+            if status not in ('resting', 'frozen', 'open'):
+                raise BadRequest(f"Invalid portion status: {status!r}")
+            weights.append((weight, status))
+        at = parse_datetime(data.get('at')) or datetime.now()
+    except BadRequest as e:
+        return _error(str(e))
+
+    total = sum(w for w, _ in weights)
+    if bag.remaining_g is not None and total > bag.remaining_g + 0.01:
+        return _error(
+            f"Portions total {total:g}g but only {bag.remaining_g:g}g remain in this bag."
+        )
+
+    children = []
+    for weight, status in weights:
+        child = Bag(
+            beverage_id=bag.beverage_id,
+            parent=bag,
+            status=status,
+            vendor=bag.vendor,
+            url=bag.url,
+            weight_g=weight,
+            roast_date=bag.roast_date,
+            rest_days=bag.rest_days,
+            ordered_at=bag.ordered_at,
+            received_at=bag.received_at,
+            opened_at=bag.opened_at,
+        )
+        if status == 'frozen':
+            child.frozen_at = at
+        elif status == 'open':
+            child.opened_at = child.opened_at or at
+        db.session.add(child)
+        children.append(child)
+
+    db.session.commit()
+    return jsonify({
+        "bag": bag.to_dict(),
+        "children": [c.to_dict() for c in children],
+    }), 201
+
+
+@inventory_bp.route('/bags/<int:bag_id>/draws', methods=['POST'])
+@login_required
+def add_draw(bag_id):
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        draw = create_draw(bag, data.get('grams'), parse_datetime(data.get('at')))
+    except BadRequest as e:
+        return _error(str(e))
+    db.session.commit()
+    return jsonify({"draw": draw.to_dict(), "bag": bag.to_dict()}), 201
+
+
+@inventory_bp.route('/draws/<int:draw_id>', methods=['PUT'])
+@login_required
+def update_draw(draw_id):
+    draw = db.session.get(Draw, draw_id)
+    if not draw:
+        return _error("Draw not found", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        if 'grams' in data:
+            grams = _number(data['grams'], 'grams', float)
+            if not grams:
+                raise BadRequest("grams must be greater than 0.")
+            draw.grams = grams
+        if data.get('at'):
+            draw.at = parse_datetime(data['at'])
+    except BadRequest as e:
+        return _error(str(e))
+    db.session.commit()
+    return jsonify({"draw": draw.to_dict(), "bag": draw.bag.to_dict()})
+
+
+@inventory_bp.route('/draws/<int:draw_id>', methods=['DELETE'])
+@login_required
+def delete_draw(draw_id):
+    draw = db.session.get(Draw, draw_id)
+    if not draw:
+        return _error("Draw not found", 404)
+    bag = draw.bag
+    if draw.rating:
+        draw.rating.draw = None
+    db.session.delete(draw)
+    db.session.commit()
+    return jsonify({"bag": bag.to_dict()})
+
+
+def create_draw(bag, grams=None, at=None):
+    """Adds a draw to the session (caller commits)."""
+    if bag.status not in ('resting', 'frozen', 'open'):
+        raise BadRequest("You can only draw from a bag you have on hand.")
+    grams = _number(grams, 'grams', float) if grams not in (None, '') else DEFAULT_DOSE_G
+    if not grams:
+        raise BadRequest("grams must be greater than 0.")
+    draw = Draw(bag=bag, user_id=current_user.id, grams=grams)
+    if at:
+        draw.at = at
+    else:
+        draw.at = datetime.now()
+    db.session.add(draw)
+    return draw
+
+
+def attach_review_draw(rating, beverage_id, data, at):
+    """Links a review to the cup it's about. Accepts either an existing
+    `draw_id` (a dose already logged with the -16g button) or a `bag_id`, in
+    which case a new draw of `draw_grams` (default 16) is created. Neither
+    means the cup didn't come out of inventory (cafe, sample)."""
+    if draw_id := data.get('draw_id'):
+        draw = db.session.get(Draw, draw_id)
+        if not draw or draw.bag.beverage_id != beverage_id:
+            raise BadRequest("That dose doesn't belong to this coffee.")
+        if draw.rating and draw.rating is not rating:
+            raise BadRequest("That dose has already been reviewed.")
+        rating.draw = draw
+    elif bag_id := data.get('bag_id'):
+        bag = db.session.get(Bag, bag_id)
+        if not bag or bag.beverage_id != beverage_id:
+            raise BadRequest("That bag doesn't hold this coffee.")
+        rating.draw = create_draw(bag, data.get('draw_grams'), at)

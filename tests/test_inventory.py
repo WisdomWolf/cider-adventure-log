@@ -1,0 +1,191 @@
+import pytest
+
+
+def make_bag(client, coffee, **fields):
+    resp = client.post('/api/bags', json={'beverage_id': coffee, **fields})
+    assert resp.status_code == 201, resp.json
+    return resp.json
+
+
+def test_requires_login(app, coffee):
+    assert app.test_client().get('/api/bags').status_code == 401
+
+
+def test_wishlist_to_finished_stamps_timestamps(client, coffee):
+    bag = make_bag(client, coffee, vendor='Beanz', url='https://example.com/x', price=24, weight_g=340)
+    assert bag['status'] == 'wishlist'
+    assert bag['beverage']['name'] == 'Repose Decaf'
+
+    steps = [
+        ('ordered', 'ordered_at', '2026-12-01T09:00'),
+        ('resting', 'received_at', '2026-12-04T18:00'),
+        ('frozen', 'frozen_at', '2026-12-05T08:00'),
+        ('open', 'thawed_at', '2026-12-10T07:00'),
+        ('finished', 'finished_at', '2026-12-20T07:00'),
+    ]
+    for to, field, at in steps:
+        resp = client.post(f"/api/bags/{bag['id']}/transition", json={'to': to, 'at': at})
+        assert resp.status_code == 200, resp.json
+        assert resp.json['status'] == to
+        assert resp.json[field] == at + ':00'
+    assert resp.json['opened_at'] == '2026-12-10T07:00:00'
+
+
+def test_invalid_transition_rejected(client, coffee):
+    bag = make_bag(client, coffee)
+    resp = client.post(f"/api/bags/{bag['id']}/transition", json={'to': 'finished'})
+    assert resp.status_code == 400
+
+
+def test_create_directly_open_stamps_received_and_opened(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=250, at='2026-12-08T07:30')
+    assert bag['received_at'] == '2026-12-08T07:30:00'
+    assert bag['opened_at'] == '2026-12-08T07:30:00'
+
+
+def test_only_coffee_has_inventory(client, app):
+    from api.extensions import db
+    from api.models import CiderDetails
+    cider = CiderDetails(brand='A', name='B')
+    db.session.add(cider)
+    db.session.commit()
+    resp = client.post('/api/bags', json={'beverage_id': cider.id})
+    assert resp.status_code == 400
+
+
+def test_draws_track_remaining_grams_with_16g_default(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    resp = client.post(f"/api/bags/{bag['id']}/draws", json={})
+    assert resp.status_code == 201
+    assert resp.json['draw']['grams'] == 16
+    resp = client.post(f"/api/bags/{bag['id']}/draws", json={'grams': 18.5})
+    assert resp.json['bag']['remaining_g'] == pytest.approx(340 - 16 - 18.5)
+    assert resp.json['bag']['draw_count'] == 2
+
+    draw_id = resp.json['draw']['id']
+    resp = client.put(f'/api/draws/{draw_id}', json={'grams': 20})
+    assert resp.json['bag']['remaining_g'] == pytest.approx(340 - 16 - 20)
+    resp = client.delete(f'/api/draws/{draw_id}')
+    assert resp.json['bag']['remaining_g'] == pytest.approx(340 - 16)
+
+
+def test_cannot_draw_from_wishlist(client, coffee):
+    bag = make_bag(client, coffee)
+    assert client.post(f"/api/bags/{bag['id']}/draws", json={}).status_code == 400
+
+
+def test_split_into_frozen_portions(client, coffee):
+    bag = make_bag(client, coffee, status='resting', weight_g=340, roast_date='2026-11-30')
+    resp = client.post(f"/api/bags/{bag['id']}/split", json={
+        'portions': [{'weight_g': 64}, {'weight_g': 64}, {'weight_g': 64}],
+        'at': '2026-12-08T08:00',
+    })
+    assert resp.status_code == 201, resp.json
+    parent, children = resp.json['bag'], resp.json['children']
+    assert parent['remaining_g'] == pytest.approx(340 - 192)
+    assert len(parent['child_bag_ids']) == 3
+    for child in children:
+        assert child['status'] == 'frozen'
+        assert child['weight_g'] == 64
+        assert child['roast_date'] == '2026-11-30'
+        assert child['parent_bag_id'] == parent['id']
+        assert child['frozen_at'] == '2026-12-08T08:00:00'
+
+    # A portion thaws and gets used on its own.
+    child = children[0]
+    resp = client.post(f"/api/bags/{child['id']}/transition", json={'to': 'open'})
+    assert resp.json['thawed_at'] is not None
+    resp = client.post(f"/api/bags/{child['id']}/draws", json={})
+    assert resp.json['bag']['remaining_g'] == 48
+
+
+def test_split_cannot_exceed_remaining(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=100)
+    resp = client.post(f"/api/bags/{bag['id']}/split", json={'portions': [{'weight_g': 64}, {'weight_g': 64}]})
+    assert resp.status_code == 400
+
+
+def test_delete_parent_with_children_blocked(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    client.post(f"/api/bags/{bag['id']}/split", json={'portions': [{'weight_g': 64}]})
+    assert client.delete(f"/api/bags/{bag['id']}").status_code == 409
+
+
+def test_review_from_bag_creates_draw(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340, roast_date='2026-11-30')
+    resp = client.post(f'/api/beverages/{coffee}/ratings', json={
+        'score': 4, 'bag_id': bag['id'], 'created_at': '2026-12-08T07:45',
+        'attributes': {'brew_method': 'V60'},
+    })
+    assert resp.status_code == 201, resp.json
+
+    detail = client.get(f'/api/beverages/{coffee}').json
+    rating = detail['ratings'][0]
+    assert rating['bag_id'] == bag['id']
+    assert rating['draw_grams'] == 16
+    assert rating['roast_date'] == '2026-11-30'
+    assert rating['days_off_roast'] == 8
+    assert detail['bags'][0]['remaining_g'] == 324
+
+
+def test_review_attaches_to_existing_draw(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    draw = client.post(f"/api/bags/{bag['id']}/draws", json={'grams': 17}).json['draw']
+    resp = client.post(f'/api/beverages/{coffee}/ratings', json={'score': 5, 'draw_id': draw['id']})
+    assert resp.status_code == 201
+
+    bag_after = client.get(f"/api/bags/{bag['id']}").json
+    assert bag_after['remaining_g'] == 323  # no double count
+    assert bag_after['draws'][0]['rating_id'] is not None
+
+    # The same dose can't be reviewed twice.
+    resp = client.post(f'/api/beverages/{coffee}/ratings', json={'score': 3, 'draw_id': draw['id']})
+    assert resp.status_code == 400
+
+
+def test_review_without_inventory(client, coffee):
+    resp = client.post(f'/api/beverages/{coffee}/ratings', json={
+        'score': 4, 'consumption_location': 'Blue Bottle',
+    })
+    assert resp.status_code == 201
+    rating = client.get(f'/api/beverages/{coffee}').json['ratings'][0]
+    assert rating['draw_id'] is None
+    assert rating['consumption_location'] == 'Blue Bottle'
+
+
+def test_review_rejects_bag_of_other_coffee(client, coffee, app):
+    from api.extensions import db
+    from api.models import CoffeeDetails
+    other = CoffeeDetails(brand='X', name='Y')
+    db.session.add(other)
+    db.session.commit()
+    bag = make_bag(client, other.id, status='open', weight_g=100)
+    resp = client.post(f'/api/beverages/{coffee}/ratings', json={'score': 4, 'bag_id': bag['id']})
+    assert resp.status_code == 400
+    assert client.get(f"/api/bags/{bag['id']}").json['draw_count'] == 0
+
+
+def test_edit_review_detach_and_change_grams(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    client.post(f'/api/beverages/{coffee}/ratings', json={'score': 4, 'bag_id': bag['id']})
+    rating = client.get(f'/api/beverages/{coffee}').json['ratings'][0]
+
+    resp = client.put(f"/api/ratings/{rating['id']}", json={'score': 4, 'draw_grams': 20})
+    assert resp.status_code == 200
+    assert client.get(f"/api/bags/{bag['id']}").json['remaining_g'] == 320
+
+    resp = client.put(f"/api/ratings/{rating['id']}", json={'score': 4, 'draw_id': None, 'bag_id': None})
+    assert resp.status_code == 200
+    assert client.get(f'/api/beverages/{coffee}').json['ratings'][0]['draw_id'] is None
+
+
+def test_deleting_beverage_removes_its_bags(client, coffee):
+    make_bag(client, coffee, status='open', weight_g=100)
+    assert client.delete(f'/api/beverages/{coffee}').status_code == 200
+    assert client.get('/api/bags').json == []
+
+
+def test_add_beverage_returns_id(client):
+    resp = client.post('/api/beverages', data={'type': 'coffee', 'brand': 'Panther', 'name': 'Huista'})
+    assert resp.status_code == 201
+    assert isinstance(resp.json['id'], int)
