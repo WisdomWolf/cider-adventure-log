@@ -349,3 +349,14 @@ def test_merge_brands(client, coffee, app):
     assert brands == {'Black & White': 3, 'Methodical': 1}
     assert client.get('/api/bags').get_json()[0]['vendor'] == 'Black & White'
     assert client.post('/api/brands/merge', json={'brands': ['x'], 'into': ' '}).status_code == 400
+
+
+def test_bag_shows_coffee_average_rating(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    assert bag['beverage']['average_rating'] is None
+    for score in (4, 5):
+        resp = client.post(f'/api/beverages/{coffee}/ratings', json={'score': score, 'use_inventory': False})
+        assert resp.status_code in (200, 201), resp.get_json()
+    bag = client.get(f"/api/bags/{bag['id']}").get_json()
+    assert bag['beverage']['average_rating'] == 4.5
+    assert bag['beverage']['rating_count'] == 2

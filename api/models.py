@@ -417,6 +417,8 @@ class Bag(db.Model):
                 "brand": self.beverage.brand,
                 "name": self.beverage.name,
                 "has_image": self.beverage.image is not None,
+                "average_rating": self.beverage.average_rating,
+                "rating_count": len(self.beverage.ratings),
                 "details": self.beverage.type_details(),
             }
         if include_draws:

@@ -18,7 +18,18 @@
       <div class="flex-grow-1" style="min-width: 0;">
         <div class="d-flex align-start">
           <div class="flex-grow-1 clickable-row" style="min-width: 0;" @click="$emit('view-beverage', bag.beverage_id)">
-            <div class="text-caption text-medium-emphasis text-truncate">{{ bag.beverage?.brand }}</div>
+            <div class="d-flex align-center ga-2 text-caption text-medium-emphasis" style="min-width: 0;">
+              <span class="text-truncate">{{ bag.beverage?.brand }}</span>
+              <span
+                v-if="bag.beverage?.average_rating"
+                class="d-inline-flex align-center flex-shrink-0"
+                :title="`Average of ${bag.beverage.rating_count} rating${bag.beverage.rating_count === 1 ? '' : 's'}`"
+              >
+                <v-icon size="14" color="glow">mdi-star</v-icon>
+                <span class="font-mono font-weight-bold text-high-emphasis ml-1">{{ bag.beverage.average_rating.toFixed(1) }}</span>
+                <span class="ml-1">({{ bag.beverage.rating_count }})</span>
+              </span>
+            </div>
             <div class="font-display text-subtitle-1 font-weight-bold" style="line-height: 1.25;">{{ bag.beverage?.name }}</div>
           </div>
           <v-menu location="bottom end">
