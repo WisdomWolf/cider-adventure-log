@@ -73,6 +73,29 @@
           </template>
         </v-text-field>
 
+      <template v-if="beverage.type === 'coffee'">
+        <div class="d-flex align-center mt-4 mb-2">
+          <p class="font-display text-h6 font-weight-bold">Bags</p>
+          <v-spacer></v-spacer>
+          <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="showBagDialog = true">Add bag</v-btn>
+        </div>
+        <div v-if="!(beverage.bags || []).length" class="text-body-2 text-medium-emphasis mb-2">
+          Not in your inventory yet.
+        </div>
+        <v-list v-else density="compact" class="rounded-lg mb-2" bg-color="surface">
+          <v-list-item v-for="bag in beverage.bags" :key="bag.id" :prepend-icon="bagStatusIcon(bag.status)">
+            <v-list-item-title>
+              {{ bagStatusLabel(bag.status) }}<template v-if="bag.parent_bag_id"> · portion</template><template v-if="bag.vendor"> · {{ bag.vendor }}</template>
+            </v-list-item-title>
+            <v-list-item-subtitle class="font-mono">
+              <template v-if="bag.roast_date">Roasted {{ formatShortDate(bag.roast_date) }}</template>
+              <template v-if="bag.remaining_g !== null && ['resting', 'frozen', 'open'].includes(bag.status)"> · {{ formatGrams(bag.remaining_g) }} left</template>
+              <template v-if="bag.price"> · ${{ bag.price.toFixed(2) }}</template>
+            </v-list-item-subtitle>
+          </v-list-item>
+        </v-list>
+      </template>
+
       <p class="font-display text-h6 font-weight-bold mt-4 mb-2">Ratings</p>
       <div class="d-flex flex-column ga-3 mb-4">
         <v-card
@@ -221,6 +244,12 @@
       </v-card>
     </v-dialog>
 
+    <BagFormDialog
+      v-model="showBagDialog"
+      :preset-beverage="beverage"
+      @saved="$emit('refresh-beverage')"
+    />
+
     <v-snackbar v-model="errorSnackbar" :timeout="3000" color="error" location="top">
       {{ errorMessage }}
     </v-snackbar>
@@ -229,11 +258,14 @@
   <script>
   import axios from "@/axios";
   import BeverageForm from "./BeverageForm.vue";
+  import BagFormDialog from "./BagFormDialog.vue";
   import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
+  import { BAG_STATUSES, formatGrams, formatShortDate } from "../inventory";
 
   export default {
     components: {
-      BeverageForm
+      BeverageForm,
+      BagFormDialog,
     },
     props: {
       beverage: {
@@ -254,6 +286,7 @@
         showRatingDialog: false,
         isEditingRating: false,
         showEditDialog: false,
+        showBagDialog: false,
         showDeleteRatingDialog: false,
         editingRatingId: null,
         ratingToDelete: null,
@@ -287,6 +320,14 @@
     },
     methods: {
       typeLabel,
+      formatGrams,
+      formatShortDate,
+      bagStatusLabel(status) {
+        return BAG_STATUSES[status]?.label || status;
+      },
+      bagStatusIcon(status) {
+        return BAG_STATUSES[status]?.icon;
+      },
       hasValue(value) {
         return value !== null && value !== undefined && value !== "";
       },

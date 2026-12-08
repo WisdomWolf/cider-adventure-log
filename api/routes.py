@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 from flask_login import current_user, login_required
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
@@ -73,6 +73,30 @@ def get_beverage_details(beverage_id):
         return jsonify({"message": "Beverage not found"}), 404
 
     return jsonify(beverage.to_detail_dict())
+
+
+def _image_mimetype(data: bytes) -> str:
+    if data.startswith(b'\x89PNG'):
+        return 'image/png'
+    if data.startswith(b'GIF8'):
+        return 'image/gif'
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return 'image/jpeg'
+
+
+@main_bp.route('/api/beverages/<int:beverage_id>/image', methods=['GET'])
+def get_beverage_image(beverage_id):
+    """Raw image bytes, so list views (e.g. inventory cards) can use a plain
+    <img src> instead of embedding base64 for every item."""
+    beverage = db.session.get(Beverage, beverage_id)
+    if not beverage or not beverage.image:
+        return jsonify({"message": "No image"}), 404
+    response = Response(beverage.image, mimetype=_image_mimetype(beverage.image))
+    response.headers['Cache-Control'] = 'private, max-age=300'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    return response
 
 
 @main_bp.route('/api/ratings/last-attributes', methods=['GET'])

@@ -1,0 +1,431 @@
+<template>
+  <div>
+    <div class="d-flex align-center flex-wrap ga-2 mb-1">
+      <span class="font-display text-h5 font-weight-bold">Coffee Inventory</span>
+      <v-spacer></v-spacer>
+      <slot name="actions"></slot>
+      <v-btn color="primary" prepend-icon="mdi-plus" @click="openAddBag()">Add bag</v-btn>
+    </div>
+    <div class="text-body-2 text-medium-emphasis mb-4">{{ summary }}</div>
+
+    <v-progress-linear v-if="loading && !bags.length" indeterminate color="primary" class="mb-4"></v-progress-linear>
+
+    <template v-for="section in activeSections" :key="section.status">
+      <div class="d-flex align-center ga-2 mt-5 mb-2">
+        <v-icon size="small" color="coffee">{{ section.icon }}</v-icon>
+        <span class="font-display text-h6 font-weight-bold">{{ section.label }}</span>
+        <span class="font-mono text-caption text-medium-emphasis">{{ section.count }}</span>
+      </div>
+      <v-row dense>
+        <v-col v-for="{ bag, count } in section.cards" :key="bag.id" cols="12" md="6">
+          <BagCard
+            :bag="bag"
+            :group-count="count"
+            :busy="busyBagId === bag.id"
+            @transition="transition"
+            @draw="quickDraw"
+            @custom-dose="openDose"
+            @split="openSplit"
+            @history="openHistory"
+            @edit="openEditBag"
+            @delete="confirmDelete"
+            @view-beverage="$emit('view-beverage', $event)"
+          />
+        </v-col>
+      </v-row>
+    </template>
+
+    <div v-if="!loading && !bags.length" class="text-center text-medium-emphasis py-10">
+      <v-icon size="48" class="mb-2">mdi-coffee-outline</v-icon>
+      <div>No bags yet. Add one to your wishlist or log a bag you already have.</div>
+    </div>
+
+    <v-expansion-panels v-if="pastBags.length" class="mt-6" variant="accordion">
+      <v-expansion-panel>
+        <v-expansion-panel-title>
+          <v-icon size="small" class="mr-2">mdi-archive-outline</v-icon>
+          Finished &amp; cancelled
+          <span class="font-mono text-caption text-medium-emphasis ml-2">{{ pastBags.length }}</span>
+        </v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <v-row dense>
+            <v-col v-for="bag in pastBags" :key="bag.id" cols="12" md="6">
+              <BagCard
+                :bag="bag"
+                :busy="busyBagId === bag.id"
+                @transition="transition"
+                @history="openHistory"
+                @edit="openEditBag"
+                @delete="confirmDelete"
+                @view-beverage="$emit('view-beverage', $event)"
+              />
+            </v-col>
+          </v-row>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+    </v-expansion-panels>
+
+    <BagFormDialog
+      v-model="form.open"
+      :bag="form.bag"
+      :preset-beverage="form.presetBeverage"
+      :prefill="form.prefill"
+      :coffees="coffees"
+      :vendors="vendors"
+      @saved="onBagSaved"
+    >
+      <template #prepend="slotProps">
+        <slot name="bag-form-prepend" v-bind="slotProps"></slot>
+      </template>
+    </BagFormDialog>
+
+    <!-- Custom dose -->
+    <v-dialog v-model="dose.open" max-width="400px">
+      <v-card v-if="dose.bag">
+        <v-card-title class="font-display text-h6 font-weight-bold">Log a dose</v-card-title>
+        <v-card-subtitle>{{ bagTitle(dose.bag) }}</v-card-subtitle>
+        <v-card-text>
+          <v-text-field v-model="dose.grams" label="Grams" type="number" min="0" step="0.1" autofocus></v-text-field>
+          <v-text-field v-model="dose.at" label="When" type="datetime-local"></v-text-field>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="dose.open = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!(Number(dose.grams) > 0)" @click="submitDose">Log</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Split into portions -->
+    <v-dialog v-model="split.open" max-width="440px">
+      <v-card v-if="split.bag">
+        <v-card-title class="font-display text-h6 font-weight-bold">Split into portions</v-card-title>
+        <v-card-subtitle>{{ bagTitle(split.bag) }}</v-card-subtitle>
+        <v-card-text>
+          <div v-for="(portion, i) in split.portions" :key="i" class="d-flex align-center ga-2">
+            <v-text-field v-model="portion.weight_g" :label="`Portion ${i + 1} (g)`" type="number" min="0"></v-text-field>
+            <v-btn icon size="small" variant="text" :disabled="split.portions.length === 1" aria-label="Remove portion" class="mb-5" @click="split.portions.splice(i, 1)">
+              <v-icon>mdi-minus-circle-outline</v-icon>
+            </v-btn>
+          </div>
+          <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" class="mb-4" @click="addPortion">Add portion</v-btn>
+          <v-select v-model="split.status" :items="portionStatusOptions" label="Portions go to"></v-select>
+          <div class="text-body-2">
+            <template v-if="split.bag.remaining_g !== null">
+              <span class="font-mono font-weight-bold">{{ formatGrams(splitLeftover) }}</span>
+              stays in this bag ({{ formatGrams(splitTotal) }} split off of {{ formatGrams(split.bag.remaining_g) }}).
+            </template>
+            <template v-else>{{ formatGrams(splitTotal) }} split off.</template>
+          </div>
+          <v-alert v-if="split.error" type="error" variant="tonal" density="compact" class="mt-2">{{ split.error }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="split.open = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!splitValid" @click="submitSplit">Split</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Dose history -->
+    <v-dialog v-model="history.open" max-width="480px" scrollable>
+      <v-card v-if="history.bag">
+        <v-card-title class="d-flex align-center justify-space-between font-display text-h6 font-weight-bold">
+          <span>Dose history</span>
+          <v-btn icon size="small" variant="text" aria-label="Close" @click="history.open = false"><v-icon>mdi-close</v-icon></v-btn>
+        </v-card-title>
+        <v-card-subtitle>{{ bagTitle(history.bag) }}</v-card-subtitle>
+        <v-card-text>
+          <v-list density="compact">
+            <v-list-item v-for="draw in [...(history.bag.draws || [])].reverse()" :key="draw.id">
+              <v-list-item-title class="font-mono">{{ formatGrams(draw.grams) }}</v-list-item-title>
+              <v-list-item-subtitle>
+                {{ formatDateTime(draw.at) }} · {{ draw.user }}<template v-if="draw.rating_id"> · reviewed</template>
+              </v-list-item-subtitle>
+              <template #append>
+                <v-btn icon size="x-small" variant="text" color="error" aria-label="Delete dose" @click="deleteDraw(draw)">
+                  <v-icon>mdi-trash-can</v-icon>
+                </v-btn>
+              </template>
+            </v-list-item>
+          </v-list>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
+    <!-- Delete confirmation -->
+    <v-dialog v-model="remove.open" max-width="400px">
+      <v-card v-if="remove.bag">
+        <v-card-title class="font-display text-h6 font-weight-bold">Delete bag?</v-card-title>
+        <v-card-text>
+          {{ bagTitle(remove.bag) }} and its {{ remove.bag.draw_count }} logged dose{{ remove.bag.draw_count === 1 ? "" : "s" }} will be deleted.
+          Reviews stay, but lose their link to this bag. This can't be undone.
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="remove.open = false">Cancel</v-btn>
+          <v-btn color="error" variant="flat" @click="deleteBag">Delete</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-snackbar v-model="snackbar.show" :timeout="snackbar.undo ? 6000 : 3000" :color="snackbar.error ? 'error' : undefined" location="bottom">
+      {{ snackbar.text }}
+      <template #actions>
+        <v-btn v-if="snackbar.undo" variant="text" @click="runUndo">Undo</v-btn>
+      </template>
+    </v-snackbar>
+  </div>
+</template>
+
+<script>
+import axios from "@/axios";
+import BagCard from "./BagCard.vue";
+import BagFormDialog from "./BagFormDialog.vue";
+import {
+  BAG_STATUSES,
+  DEFAULT_DOSE_G,
+  formatGrams,
+  nowLocalDatetime,
+  transitionLabel,
+} from "../inventory";
+
+const ACTIVE_STATUSES = ["open", "resting", "frozen", "ordered", "wishlist"];
+
+export default {
+  components: { BagCard, BagFormDialog },
+  emits: ["view-beverage"],
+  data() {
+    return {
+      bags: [],
+      coffees: [],
+      loading: false,
+      busyBagId: null,
+      form: { open: false, bag: null, presetBeverage: null, prefill: null },
+      dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
+      split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
+      history: { open: false, bag: null },
+      remove: { open: false, bag: null },
+      snackbar: { show: false, text: "", undo: null, error: false },
+      portionStatusOptions: ["frozen", "resting", "open"].map((value) => ({ value, title: BAG_STATUSES[value].label })),
+    };
+  },
+  computed: {
+    activeSections() {
+      return ACTIVE_STATUSES.map((status) => {
+        const bags = this.sortedBags(this.bags.filter((b) => b.status === status), status);
+        return { status, ...BAG_STATUSES[status], count: bags.length, cards: this.groupPortions(bags) };
+      }).filter((section) => section.count);
+    },
+    pastBags() {
+      return this.bags
+        .filter((b) => b.status === "finished" || b.status === "cancelled")
+        .sort((a, b) => (b.finished_at || b.created_at || "").localeCompare(a.finished_at || a.created_at || ""));
+    },
+    onHandGrams() {
+      return this.bags
+        .filter((b) => ["open", "resting", "frozen"].includes(b.status))
+        .reduce((sum, b) => sum + (b.remaining_g || 0), 0);
+    },
+    summary() {
+      const counts = ACTIVE_STATUSES.map((s) => [s, this.bags.filter((b) => b.status === s).length])
+        .filter(([, n]) => n)
+        .map(([s, n]) => `${n} ${BAG_STATUSES[s].label.toLowerCase()}`);
+      if (!counts.length) return "";
+      return `${counts.join(" · ")} — ${formatGrams(this.onHandGrams)} on hand`;
+    },
+    vendors() {
+      return [...new Set(this.bags.map((b) => b.vendor).filter(Boolean))].sort();
+    },
+    splitTotal() {
+      return this.split.portions.reduce((sum, p) => sum + (Number(p.weight_g) || 0), 0);
+    },
+    splitLeftover() {
+      return (this.split.bag?.remaining_g ?? 0) - this.splitTotal;
+    },
+    splitValid() {
+      if (!this.split.portions.length || this.split.portions.some((p) => !(Number(p.weight_g) > 0))) return false;
+      return this.split.bag?.remaining_g === null || this.splitLeftover >= -0.01;
+    },
+  },
+  mounted() {
+    this.refresh();
+  },
+  methods: {
+    formatGrams,
+    bagTitle(bag) {
+      return bag?.beverage ? `${bag.beverage.brand} — ${bag.beverage.name}` : "";
+    },
+    formatDateTime(iso) {
+      return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    },
+    // Untouched portions split from the same bag (same weight, nothing drawn,
+    // same status) collapse into one card; its actions act on one of them.
+    groupPortions(bags) {
+      const cards = [];
+      const groups = new Map();
+      for (const bag of bags) {
+        if (bag.parent_bag_id && !bag.used_g && !bag.child_bag_ids.length) {
+          const key = `${bag.parent_bag_id}:${bag.weight_g}`;
+          if (groups.has(key)) {
+            groups.get(key).count += 1;
+            continue;
+          }
+          const card = { bag, count: 1 };
+          groups.set(key, card);
+          cards.push(card);
+        } else {
+          cards.push({ bag, count: 1 });
+        }
+      }
+      return cards;
+    },
+    sortedBags(bags, status) {
+      const key = {
+        open: (b) => b.opened_at,
+        resting: (b) => b.ready_on || b.received_at,
+        frozen: (b) => b.frozen_at,
+        ordered: (b) => b.ordered_at,
+        wishlist: (b) => b.created_at,
+      }[status];
+      // Oldest first for in-hand bags (use those first); newest first for the wishlist.
+      const sorted = [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
+      return status === "wishlist" ? sorted.reverse() : sorted;
+    },
+    async refresh() {
+      this.loading = true;
+      try {
+        const [{ data: bags }, { data: coffees }] = await Promise.all([
+          axios.get("/api/bags"),
+          axios.get("/api/beverages", { params: { type: "coffee" } }),
+        ]);
+        this.bags = bags;
+        this.coffees = coffees;
+      } catch (error) {
+        this.notify(`Couldn't load inventory: ${error.response?.data?.message || error.message}`, { error: true });
+      } finally {
+        this.loading = false;
+      }
+    },
+    replaceBag(bag) {
+      const i = this.bags.findIndex((b) => b.id === bag.id);
+      if (i >= 0) this.bags.splice(i, 1, bag);
+      else this.bags.unshift(bag);
+    },
+    notify(text, { undo = null, error = false } = {}) {
+      this.snackbar = { show: true, text, undo, error };
+    },
+    async runUndo() {
+      const undo = this.snackbar.undo;
+      this.snackbar.show = false;
+      if (undo) await undo();
+    },
+    openAddBag({ presetBeverage = null, prefill = null } = {}) {
+      this.form = { open: true, bag: null, presetBeverage, prefill };
+    },
+    openEditBag(bag) {
+      this.form = { open: true, bag, presetBeverage: null, prefill: null };
+    },
+    async onBagSaved(bag) {
+      // A new coffee may have been created along with the bag.
+      await this.refresh();
+      this.notify(`Saved ${this.bagTitle(bag)}`);
+    },
+    async transition(bag, to) {
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.post(`/api/bags/${bag.id}/transition`, { to, at: nowLocalDatetime() });
+        this.replaceBag(data);
+        this.notify(`${this.bagTitle(bag)}: ${transitionLabel(bag.status, to).toLowerCase()}`);
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      } finally {
+        this.busyBagId = null;
+      }
+    },
+    async logDraw(bag, grams, at) {
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.post(`/api/bags/${bag.id}/draws`, { grams, at });
+        this.replaceBag(data.bag);
+        this.notify(`Logged ${formatGrams(data.draw.grams)} from ${bag.beverage.name}`, {
+          undo: () => this.deleteDraw(data.draw, { quiet: true }),
+        });
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      } finally {
+        this.busyBagId = null;
+      }
+    },
+    quickDraw(bag) {
+      this.logDraw(bag, DEFAULT_DOSE_G, nowLocalDatetime());
+    },
+    openDose(bag) {
+      this.dose = { open: true, bag, grams: DEFAULT_DOSE_G, at: nowLocalDatetime() };
+    },
+    async submitDose() {
+      this.dose.open = false;
+      await this.logDraw(this.dose.bag, Number(this.dose.grams), this.dose.at);
+    },
+    async deleteDraw(draw, { quiet = false } = {}) {
+      try {
+        const { data } = await axios.delete(`/api/draws/${draw.id}`);
+        this.replaceBag(data.bag);
+        if (this.history.open && this.history.bag?.id === data.bag.id) {
+          await this.openHistory(data.bag);
+        }
+        if (!quiet) this.notify(`Removed ${formatGrams(draw.grams)} dose`);
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      }
+    },
+    async openHistory(bag) {
+      const { data } = await axios.get(`/api/bags/${bag.id}`);
+      this.history = { open: true, bag: data };
+    },
+    openSplit(bag) {
+      this.split = {
+        open: true,
+        bag,
+        portions: [{ weight_g: 64 }],
+        status: "frozen",
+        error: "",
+      };
+    },
+    addPortion() {
+      const last = this.split.portions[this.split.portions.length - 1];
+      this.split.portions.push({ weight_g: last?.weight_g || 64 });
+    },
+    async submitSplit() {
+      this.split.error = "";
+      try {
+        await axios.post(`/api/bags/${this.split.bag.id}/split`, {
+          portions: this.split.portions.map((p) => ({ weight_g: Number(p.weight_g), status: this.split.status })),
+          at: nowLocalDatetime(),
+        });
+        this.split.open = false;
+        await this.refresh();
+        this.notify(`Split ${this.split.portions.length} portion${this.split.portions.length === 1 ? "" : "s"} off ${this.split.bag.beverage.name}`);
+      } catch (error) {
+        this.split.error = error.response?.data?.message || error.message;
+      }
+    },
+    confirmDelete(bag) {
+      this.remove = { open: true, bag };
+    },
+    async deleteBag() {
+      const bag = this.remove.bag;
+      this.remove.open = false;
+      try {
+        await axios.delete(`/api/bags/${bag.id}`);
+        this.bags = this.bags.filter((b) => b.id !== bag.id);
+        // A deleted portion gives its weight back to the parent.
+        if (bag.parent_bag_id) await this.refresh();
+        this.notify(`Deleted ${this.bagTitle(bag)}`);
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      }
+    },
+  },
+};
+</script>
