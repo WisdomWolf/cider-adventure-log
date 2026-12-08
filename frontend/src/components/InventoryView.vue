@@ -179,10 +179,10 @@
       </v-card>
     </v-dialog>
 
-    <v-snackbar v-model="snackbar.show" :timeout="snackbar.undo ? 6000 : 3000" :color="snackbar.error ? 'error' : undefined" location="bottom">
+    <v-snackbar v-model="snackbar.show" :timeout="snackbar.undo ? 10000 : 4000" :color="snackbar.error ? 'error' : 'primary'" location="bottom">
       {{ snackbar.text }}
       <template #actions>
-        <v-btn v-if="snackbar.undo" variant="text" @click="runUndo">Undo</v-btn>
+        <v-btn v-if="snackbar.undo" variant="outlined" @click="runUndo">Undo</v-btn>
       </template>
     </v-snackbar>
   </div>

@@ -121,6 +121,15 @@
 
     <div class="d-flex flex-wrap justify-end ga-2 mt-2">
       <v-btn
+        v-if="bag.undo?.recent"
+        variant="outlined"
+        size="small"
+        prepend-icon="mdi-undo"
+        :loading="busy"
+        @click="$emit('undo', bag)"
+      >Undo {{ transitionLabel(bag.undo.from, bag.undo.to).toLowerCase() }}</v-btn>
+      <v-spacer v-if="bag.undo?.recent"></v-spacer>
+      <v-btn
         v-if="bag.url && bag.status === 'wishlist'"
         :href="bag.url"
         target="_blank"

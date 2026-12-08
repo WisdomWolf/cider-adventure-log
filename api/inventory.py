@@ -128,7 +128,10 @@ def _transition_with_undo(bag, to, at):
     _stamp_transition(bag, to, at)
     changed = {f: _undo_value(v) for f, v in before.items() if getattr(bag, f) != v}
     stack = list(bag.undo_stack or [])
-    stack.append({"from": from_status, "to": to, "fields": changed})
+    stack.append({
+        "from": from_status, "to": to, "fields": changed,
+        "at": datetime.utcnow().isoformat(timespec='seconds'),
+    })
     bag.undo_stack = stack[-_UNDO_DEPTH:]
 
 

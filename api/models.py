@@ -260,6 +260,9 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+UNDO_RECENT_HOURS = 24
+
+
 class Bag(db.Model):
     """A physical bag of coffee (or a wished-for one), from wishlist through
     to finished. Splitting a bag creates child bags (e.g. decaf portioned into
@@ -358,9 +361,17 @@ class Bag(db.Model):
     def undo_step(self) -> Optional[dict]:
         """The status change that undo would reverse, if it still applies."""
         step = (self.undo_stack or [None])[-1]
-        if step and step.get('to') == self.status:
-            return {"from": step.get('from'), "to": step.get('to')}
-        return None
+        if not (step and step.get('to') == self.status):
+            return None
+        # Recent changes get an Undo button right on the bag's card; older
+        # ones stay undoable from its menu.
+        recent = True
+        if step.get('at'):
+            try:
+                recent = datetime.utcnow() - datetime.fromisoformat(step['at']) < timedelta(hours=UNDO_RECENT_HOURS)
+            except ValueError:
+                pass
+        return {"from": step.get('from'), "to": step.get('to'), "recent": recent}
 
     def to_dict(self, include_beverage=True, include_draws=False) -> dict:
         discount = self.effective_discount_pct

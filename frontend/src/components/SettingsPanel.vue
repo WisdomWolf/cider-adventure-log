@@ -121,7 +121,7 @@
         </v-expansion-panels>
       </v-card-text>
     </v-card>
-    <v-snackbar v-model="copied.show" :timeout="2500" location="bottom">{{ copied.text }}</v-snackbar>
+    <v-snackbar v-model="copied.show" :timeout="4000" color="primary" location="bottom">{{ copied.text }}</v-snackbar>
   </v-dialog>
 </template>
 

@@ -287,7 +287,7 @@ def test_undo_reverses_status_changes_one_at_a_time(client, coffee):
 
     # Accidentally thawed, then refrozen.
     child = client.post(f"/api/bags/{child['id']}/transition", json={'to': 'open', 'at': '2026-12-08T08:00'}).get_json()
-    assert child['undo'] == {'from': 'frozen', 'to': 'open'}
+    assert child['undo'] == {'from': 'frozen', 'to': 'open', 'recent': True}
     child = client.post(f"/api/bags/{child['id']}/transition", json={'to': 'frozen', 'at': '2026-12-08T09:00'}).get_json()
     assert child['frozen_at'] == '2026-12-08'
 
