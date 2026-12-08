@@ -189,3 +189,21 @@ def test_add_beverage_returns_id(client):
     resp = client.post('/api/beverages', data={'type': 'coffee', 'brand': 'Panther', 'name': 'Huista'})
     assert resp.status_code == 201
     assert isinstance(resp.json['id'], int)
+
+
+def test_beverage_image_endpoint(client, app):
+    from api.extensions import db
+    from api.models import CoffeeDetails
+    png = b'\x89PNG\r\n\x1a\n' + b'0' * 20
+    beverage = CoffeeDetails(brand='A', name='B', image=png)
+    db.session.add(beverage)
+    db.session.commit()
+    resp = client.get(f'/api/beverages/{beverage.id}/image')
+    assert resp.status_code == 200
+    assert resp.mimetype == 'image/png'
+    assert resp.data == png
+
+    plain = CoffeeDetails(brand='C', name='D')
+    db.session.add(plain)
+    db.session.commit()
+    assert client.get(f'/api/beverages/{plain.id}/image').status_code == 404

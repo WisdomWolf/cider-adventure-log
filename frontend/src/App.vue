@@ -32,6 +32,25 @@
       <LoginView v-else-if="!currentUser" @logged-in="handleLoggedIn" />
       <v-container v-else>
         <div v-if="!selectedBeverage">
+          <v-btn-toggle
+            :model-value="view"
+            mandatory
+            color="primary"
+            variant="outlined"
+            density="comfortable"
+            class="mb-4"
+            @update:model-value="onViewChange"
+          >
+            <v-btn value="inventory" prepend-icon="mdi-package-variant-closed">Inventory</v-btn>
+            <v-btn value="catalog" prepend-icon="mdi-format-list-bulleted">Catalog</v-btn>
+          </v-btn-toggle>
+          <InventoryView
+            v-if="view === 'inventory'"
+            ref="inventory"
+            @view-beverage="viewBeverage"
+          />
+        </div>
+        <div v-if="!selectedBeverage && view === 'catalog'">
           <v-tabs :model-value="selectedType" color="primary" class="mb-4" @update:model-value="onTabChange">
             <v-tab v-for="tab in typeTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</v-tab>
           </v-tabs>
@@ -55,7 +74,7 @@
         </div>
         <!-- Beverage Details -->
         <BeverageDetails
-          v-else
+          v-if="selectedBeverage"
           :beverage="selectedBeverage"
           :beverageBrands="beverageBrands"
           :beverageNames="beverageNames"
@@ -74,6 +93,7 @@
 <script>
 import BeverageTable from "./components/BeverageTable.vue";
 import BeverageDetails from "./components/BeverageDetails.vue";
+import InventoryView from "./components/InventoryView.vue";
 import BeverageForm from "./components/BeverageForm.vue";
 import LoginView from "./components/LoginView.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
@@ -87,12 +107,15 @@ export default {
     BeverageTable,
     BeverageDetails,
     BeverageForm,
+    InventoryView,
     LoginView,
     SettingsPanel,
   },
   data() {
     return {
       typeTabs: [{ value: null, label: "All" }, ...BEVERAGE_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.title }))],
+      // Top-level page: "catalog" (all beverages) or "inventory" (coffee bags).
+      view: "catalog",
       selectedType: null,
       page: 1,
       itemsPerPage: 10,
@@ -168,6 +191,11 @@ export default {
         console.error("Error fetching beverage details:", error);
       }
     },
+    onViewChange(newView) {
+      this.view = newView;
+      if (newView === "catalog") this.fetchBeverages();
+      this.syncUrl(true);
+    },
     onTabChange(newType) {
       this.selectedType = newType;
       this.page = 1;
@@ -195,6 +223,7 @@ export default {
     },
     syncUrl(push = false) {
       const params = new URLSearchParams();
+      if (this.view !== "catalog") params.set("view", this.view);
       if (this.selectedType) params.set("type", this.selectedType);
       if (this.page > 1) params.set("page", this.page);
       if (this.itemsPerPage !== 10) params.set("perPage", this.itemsPerPage);
@@ -213,6 +242,7 @@ export default {
     },
     async applyStateFromUrl() {
       const params = new URLSearchParams(window.location.search);
+      this.view = params.get("view") === "inventory" ? "inventory" : "catalog";
       this.selectedType = params.get("type") || null;
       this.page = parseInt(params.get("page"), 10) || 1;
       this.itemsPerPage = parseInt(params.get("perPage"), 10) || 10;

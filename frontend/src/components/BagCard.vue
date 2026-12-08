@@ -1,0 +1,199 @@
+<template>
+  <v-card variant="elevated" elevation="2" class="pa-3">
+    <div class="d-flex ga-3">
+      <div class="bag-thumb flex-shrink-0 clickable-row" @click="$emit('view-beverage', bag.beverage_id)">
+        <v-img
+          v-if="bag.beverage?.has_image"
+          :src="`/api/beverages/${bag.beverage_id}/image`"
+          cover
+          width="64"
+          height="64"
+          class="rounded"
+        ></v-img>
+        <div v-else class="bag-thumb-placeholder rounded d-flex align-center justify-center">
+          <v-icon color="coffee" size="32">mdi-coffee-outline</v-icon>
+        </div>
+      </div>
+
+      <div class="flex-grow-1" style="min-width: 0;">
+        <div class="d-flex align-start">
+          <div class="flex-grow-1 clickable-row" style="min-width: 0;" @click="$emit('view-beverage', bag.beverage_id)">
+            <div class="text-caption text-medium-emphasis text-truncate">{{ bag.beverage?.brand }}</div>
+            <div class="font-display text-subtitle-1 font-weight-bold" style="line-height: 1.25;">{{ bag.beverage?.name }}</div>
+          </div>
+          <v-menu location="bottom end">
+            <template #activator="{ props }">
+              <v-btn v-bind="props" icon size="small" variant="text" aria-label="More actions">
+                <v-icon>mdi-dots-vertical</v-icon>
+              </v-btn>
+            </template>
+            <v-list density="compact">
+              <v-list-item
+                v-for="to in secondaryTransitions"
+                :key="to"
+                :prepend-icon="statusIcon(to)"
+                :title="transitionLabel(bag.status, to)"
+                @click="$emit('transition', bag, to)"
+              ></v-list-item>
+              <v-divider v-if="secondaryTransitions.length"></v-divider>
+              <v-list-item v-if="onHand" prepend-icon="mdi-scale" title="Log a custom dose" @click="$emit('custom-dose', bag)"></v-list-item>
+              <v-list-item v-if="onHand" prepend-icon="mdi-call-split" title="Split into portions" @click="$emit('split', bag)"></v-list-item>
+              <v-list-item v-if="bag.draw_count" prepend-icon="mdi-history" title="Dose history" @click="$emit('history', bag)"></v-list-item>
+              <v-list-item v-if="bag.url" prepend-icon="mdi-open-in-new" title="Open product page" :href="bag.url" target="_blank" rel="noopener"></v-list-item>
+              <v-list-item prepend-icon="mdi-pencil" title="Edit bag" @click="$emit('edit', bag)"></v-list-item>
+              <v-list-item prepend-icon="mdi-trash-can" title="Delete bag" base-color="error" @click="$emit('delete', bag)"></v-list-item>
+            </v-list>
+          </v-menu>
+        </div>
+
+        <div class="d-flex flex-wrap ga-1 mt-1">
+          <v-chip v-if="groupCount > 1" size="x-small" variant="flat" color="coffee" prepend-icon="mdi-call-split">
+            {{ groupCount }} × {{ formatGrams(bag.weight_g) }} portions
+          </v-chip>
+          <v-chip v-else-if="bag.parent_bag_id" size="x-small" variant="tonal" prepend-icon="mdi-call-split">Portion</v-chip>
+          <v-chip v-if="bag.child_bag_ids.length" size="x-small" variant="tonal" prepend-icon="mdi-call-split">
+            {{ bag.child_bag_ids.length }} portion{{ bag.child_bag_ids.length === 1 ? "" : "s" }} split off
+          </v-chip>
+          <v-chip v-if="bag.vendor" size="x-small" variant="tonal">{{ bag.vendor }}</v-chip>
+          <v-chip v-if="bag.price && preReceipt" size="x-small" variant="tonal">${{ bag.price.toFixed(2) }}</v-chip>
+          <v-chip v-if="bag.weight_g && preReceipt" size="x-small" variant="tonal">{{ formatGrams(bag.weight_g) }}</v-chip>
+        </div>
+
+        <div class="text-caption text-medium-emphasis mt-1 font-mono">
+          <template v-for="(line, i) in infoLines" :key="i">
+            <div>{{ line }}</div>
+          </template>
+        </div>
+
+        <div v-if="showRemaining" class="mt-2">
+          <v-progress-linear
+            :model-value="remainingPct"
+            :color="remainingPct < 15 ? 'warning' : 'coffee'"
+            height="6"
+            rounded
+          ></v-progress-linear>
+          <div class="text-caption mt-1">
+            <span class="font-mono font-weight-bold">{{ formatGrams(bag.remaining_g) }}</span>
+            <span class="text-medium-emphasis"> left of {{ formatGrams(bag.weight_g - bag.split_g) }} · ~{{ cupsLeft }} cup{{ cupsLeft === 1 ? "" : "s" }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap justify-end ga-2 mt-2">
+      <template v-if="bag.status === 'open'">
+        <v-btn
+          variant="tonal"
+          color="coffee"
+          size="small"
+          prepend-icon="mdi-minus"
+          :loading="busy"
+          @click="$emit('draw', bag)"
+        >{{ doseG }}g</v-btn>
+      </template>
+      <v-btn
+        v-if="primaryTransition"
+        :variant="bag.status === 'open' ? 'text' : 'flat'"
+        color="primary"
+        size="small"
+        :prepend-icon="statusIcon(primaryTransition)"
+        :loading="busy"
+        @click="$emit('transition', bag, primaryTransition)"
+      >{{ transitionLabel(bag.status, primaryTransition) }}</v-btn>
+    </div>
+  </v-card>
+</template>
+
+<script>
+import {
+  BAG_STATUSES,
+  BAG_TRANSITIONS,
+  DEFAULT_DOSE_G,
+  PRIMARY_TRANSITION,
+  daysSince,
+  formatGrams,
+  formatShortDate,
+  transitionLabel,
+} from "../inventory";
+
+export default {
+  props: {
+    bag: { type: Object, required: true },
+    busy: { type: Boolean, default: false },
+    // Identical portions shown as one card; actions apply to this bag (one of them).
+    groupCount: { type: Number, default: 1 },
+  },
+  emits: ["transition", "draw", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  data() {
+    return { doseG: DEFAULT_DOSE_G };
+  },
+  computed: {
+    onHand() {
+      return ["resting", "frozen", "open"].includes(this.bag.status);
+    },
+    preReceipt() {
+      return ["wishlist", "ordered", "cancelled"].includes(this.bag.status);
+    },
+    primaryTransition() {
+      // An open bag's main action is the dose button; finishing goes in the
+      // menu unless it's (nearly) empty.
+      if (this.bag.status === "open") {
+        return this.bag.remaining_g !== null && this.bag.remaining_g < this.doseG ? "finished" : null;
+      }
+      return PRIMARY_TRANSITION[this.bag.status] || null;
+    },
+    secondaryTransitions() {
+      return (BAG_TRANSITIONS[this.bag.status] || []).filter((to) => to !== this.primaryTransition);
+    },
+    showRemaining() {
+      // Frozen bags only show the bar once doses have been drawn from them.
+      return Boolean(this.onHand && this.bag.weight_g && (this.bag.status !== "frozen" || this.bag.used_g > 0));
+    },
+    remainingPct() {
+      const total = (this.bag.weight_g || 0) - (this.bag.split_g || 0);
+      if (!total) return 0;
+      return Math.max(0, Math.min(100, (this.bag.remaining_g / total) * 100));
+    },
+    cupsLeft() {
+      return Math.floor((this.bag.remaining_g || 0) / this.doseG);
+    },
+    infoLines() {
+      const bag = this.bag;
+      const lines = [];
+      if (bag.roast_date) {
+        const off = daysSince(bag.roast_date);
+        lines.push(`Roasted ${formatShortDate(bag.roast_date)} · ${off}d off roast`);
+      }
+      if (bag.status === "resting" && bag.ready_on) {
+        const until = -daysSince(bag.ready_on);
+        lines.push(until > 0 ? `Ready in ${until} day${until === 1 ? "" : "s"} (${formatShortDate(bag.ready_on)})` : "Rested · ready to open");
+      }
+      if (bag.status === "ordered" && bag.ordered_at) lines.push(`Ordered ${formatShortDate(bag.ordered_at)}`);
+      if (bag.status === "frozen" && bag.frozen_at) lines.push(`Frozen ${formatShortDate(bag.frozen_at)}`);
+      if (bag.status === "frozen" && bag.weight_g && !bag.used_g && this.groupCount === 1) lines.push(`${formatGrams(bag.remaining_g)} frozen`);
+      if (bag.status === "open" && bag.opened_at) {
+        const opened = daysSince(bag.opened_at);
+        lines.push(`Opened ${opened === 0 ? "today" : `${opened}d ago`}`);
+      }
+      if (bag.status === "finished" && bag.finished_at) lines.push(`Finished ${formatShortDate(bag.finished_at)}`);
+      if (bag.notes) lines.push(bag.notes);
+      return lines;
+    },
+  },
+  methods: {
+    transitionLabel,
+    formatGrams,
+    statusIcon(status) {
+      return BAG_STATUSES[status]?.icon;
+    },
+  },
+};
+</script>
+
+<style scoped>
+.bag-thumb-placeholder {
+  width: 64px;
+  height: 64px;
+  background: rgb(var(--v-theme-surface-variant));
+}
+</style>
