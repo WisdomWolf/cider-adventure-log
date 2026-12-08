@@ -130,6 +130,47 @@ def get_beverages():
     return jsonify([b.to_summary_dict() for b in beverages])
 
 
+@main_bp.route('/api/brands', methods=['GET'])
+@login_required
+def list_brands():
+    rows = (
+        db.session.query(Beverage.brand, Beverage.type, db.func.count(Beverage.id))
+        .group_by(Beverage.brand, Beverage.type)
+        .all()
+    )
+    brands = {}
+    for brand, beverage_type, count in rows:
+        entry = brands.setdefault(brand, {"name": brand, "count": 0, "types": []})
+        entry["count"] += count
+        entry["types"].append(beverage_type)
+    return jsonify(sorted(brands.values(), key=lambda b: (b["name"] or "").lower()))
+
+
+@main_bp.route('/api/brands/merge', methods=['POST'])
+@login_required
+def merge_brands():
+    """Renames every beverage under the given brands to one brand name, e.g.
+    "Black and White" and "Black & White Coffee Roasters" into
+    "Black & White". Bags bought from a shop with one of those names move to
+    the new name too."""
+    from .models import Bag
+    data = request.get_json(silent=True) or {}
+    names = [n for n in (data.get('brands') or []) if isinstance(n, str)]
+    into = (data.get('into') or '').strip()
+    if not names:
+        return jsonify({"message": "Pick at least one brand."}), 400
+    if not into:
+        return jsonify({"message": "The merged brand needs a name."}), 400
+    beverages = Beverage.query.filter(Beverage.brand.in_(names)).all()
+    for beverage in beverages:
+        beverage.brand = into
+    bags = Bag.query.filter(Bag.vendor.in_(names)).all()
+    for bag in bags:
+        bag.vendor = into
+    db.session.commit()
+    return jsonify({"into": into, "beverages": len(beverages), "bags": len(bags)})
+
+
 @main_bp.route('/api/beverages', methods=['POST'])
 @login_required
 def add_beverage():

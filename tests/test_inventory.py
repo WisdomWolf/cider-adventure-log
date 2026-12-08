@@ -327,3 +327,25 @@ def test_undo_not_offered_after_status_edited_elsewhere(client, coffee, app):
         db.session.commit()
     assert client.get(f"/api/bags/{bag['id']}").get_json()['undo'] is None
     assert client.post(f"/api/bags/{bag['id']}/undo").status_code == 409
+
+
+def test_merge_brands(client, coffee, app):
+    from api.extensions import db
+    from api.models import CoffeeDetails
+    with app.app_context():
+        for brand in ('Black & White', 'Black and White', 'Black & White Coffee Roasters'):
+            db.session.add(CoffeeDetails(brand=brand, name=f'Coffee from {brand}'))
+        db.session.commit()
+    make_bag(client, coffee, vendor='Black and White')
+    brands = {b['name']: b['count'] for b in client.get('/api/brands').get_json()}
+    assert brands['Black and White'] == 1 and brands['Methodical'] == 1
+
+    resp = client.post('/api/brands/merge', json={
+        'brands': ['Black and White', 'Black & White Coffee Roasters'], 'into': 'Black & White',
+    })
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json() == {'into': 'Black & White', 'beverages': 2, 'bags': 1}
+    brands = {b['name']: b['count'] for b in client.get('/api/brands').get_json()}
+    assert brands == {'Black & White': 3, 'Methodical': 1}
+    assert client.get('/api/bags').get_json()[0]['vendor'] == 'Black & White'
+    assert client.post('/api/brands/merge', json={'brands': ['x'], 'into': ' '}).status_code == 400

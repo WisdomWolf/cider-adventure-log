@@ -73,6 +73,54 @@
           Add discount
         </v-btn>
 
+        <p class="text-overline text-medium-emphasis mt-6 mb-1">Brands</p>
+        <p class="text-body-2 mb-2">
+          Merge spellings of the same brand into one name. Their beverages, and bags bought from a shop with one of
+          those names, all move to the name you keep.
+        </p>
+        <div v-for="group in duplicateGroups" :key="group.key" class="merge-suggestion pa-3 mb-2">
+          <div class="text-caption text-medium-emphasis mb-1">Looks like the same brand</div>
+          <div class="text-body-2 mb-2">
+            <span v-for="(b, i) in group.brands" :key="b.name">{{ i ? " · " : "" }}<strong>{{ b.name }}</strong> ({{ b.count }})</span>
+          </div>
+          <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-merge" @click="startMerge(group.brands.map((b) => b.name))">
+            Merge…
+          </v-btn>
+        </div>
+        <v-expansion-panels variant="accordion" class="mb-2">
+          <v-expansion-panel>
+            <v-expansion-panel-title>
+              <v-icon size="small" class="mr-2">mdi-tag-multiple-outline</v-icon>All brands
+              <span class="font-mono text-caption text-medium-emphasis ml-2">{{ brands.length }}</span>
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <v-text-field v-model="brandFilter" label="Filter" density="compact" prepend-inner-icon="mdi-magnify" clearable hide-details class="mb-2"></v-text-field>
+              <v-checkbox
+                v-for="b in filteredBrands"
+                :key="b.name"
+                v-model="selectedBrands"
+                :value="b.name"
+                density="compact"
+                hide-details
+              >
+                <template #label>
+                  <span>{{ b.name }}</span>
+                  <span class="text-caption text-medium-emphasis ml-2">{{ b.count }} · {{ b.types.join(", ") }}</span>
+                </template>
+              </v-checkbox>
+              <v-btn
+                class="mt-2"
+                size="small"
+                color="primary"
+                variant="flat"
+                prepend-icon="mdi-merge"
+                :disabled="!selectedBrands.length"
+                @click="startMerge(selectedBrands)"
+              >{{ selectedBrands.length > 1 ? `Merge ${selectedBrands.length} brands…` : "Rename brand…" }}</v-btn>
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </v-expansion-panels>
+
         <p class="text-overline text-medium-emphasis mt-6 mb-1">Add coffee from a roaster's site</p>
         <p class="text-body-2 mb-3">
           Pasting a product link into <strong>Add bag</strong> works for most roasters. For sites that block it,
@@ -121,6 +169,27 @@
         </v-expansion-panels>
       </v-card-text>
     </v-card>
+    <v-dialog v-model="merge.open" max-width="420px">
+      <v-card>
+        <v-card-title class="font-display text-h6 font-weight-bold">
+          {{ merge.brands.length > 1 ? "Merge brands" : "Rename brand" }}
+        </v-card-title>
+        <v-card-text>
+          <p class="text-body-2 mb-3">
+            {{ merge.brands.join(", ") }} ({{ mergeCount }} beverage{{ mergeCount === 1 ? "" : "s" }}) will all be named:
+          </p>
+          <v-combobox v-model="merge.into" :items="merge.brands" label="Brand name to keep" autofocus></v-combobox>
+          <v-alert v-if="merge.error" type="error" variant="tonal" density="compact">{{ merge.error }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="merge.open = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!(merge.into || '').trim()" :loading="merge.busy" @click="submitMerge">
+            {{ merge.brands.length > 1 ? "Merge" : "Rename" }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-snackbar v-model="copied.show" :timeout="4000" color="primary" location="bottom">{{ copied.text }}</v-snackbar>
   </v-dialog>
 </template>
@@ -129,6 +198,17 @@
 import { THEME_FAMILIES, themeNameFor, familyFromThemeName, isDarkThemeName, setStoredTheme } from "../theme";
 import axios from "@/axios";
 import { bookmarkletCode, shortcutScript } from "../bookmarklet";
+
+const BRAND_SUFFIXES = /\b(coffee|roasters?|roastery|roasting|roastworks|company|co)\b/g;
+
+function brandKey(name) {
+  return (name || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(BRAND_SUFFIXES, " ")
+    .replace(/\s+/g, "");
+}
 
 export default {
   props: {
@@ -147,11 +227,36 @@ export default {
       copied: { show: false, text: "" },
       discounts: [],
       newDiscount: { open: false, vendor: "", percent: "", domain: "" },
+      brands: [],
+      brandFilter: "",
+      selectedBrands: [],
+      merge: { open: false, brands: [], into: "", busy: false, error: "" },
     };
   },
   computed: {
     currentFamily() {
       return familyFromThemeName(this.$vuetify.theme.global.name);
+    },
+    // Brands whose names only differ by "&"/"and", punctuation, case or a
+    // trailing "Coffee Roasters"-style suffix.
+    duplicateGroups() {
+      const groups = new Map();
+      for (const b of this.brands) {
+        const key = brandKey(b.name);
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(b);
+      }
+      return [...groups.entries()]
+        .filter(([, list]) => list.length > 1)
+        .map(([key, list]) => ({ key, brands: [...list].sort((a, b) => b.count - a.count) }));
+    },
+    filteredBrands() {
+      const q = (this.brandFilter || "").toLowerCase();
+      return q ? this.brands.filter((b) => b.name.toLowerCase().includes(q)) : this.brands;
+    },
+    mergeCount() {
+      return this.brands.filter((b) => this.merge.brands.includes(b.name)).reduce((n, b) => n + b.count, 0);
     },
     isDark() {
       return isDarkThemeName(this.$vuetify.theme.global.name);
@@ -159,7 +264,10 @@ export default {
   },
   watch: {
     modelValue(open) {
-      if (open) this.loadDiscounts();
+      if (open) {
+        this.loadDiscounts();
+        this.loadBrands();
+      }
     },
   },
   methods: {
@@ -201,6 +309,35 @@ export default {
         this.notify("Couldn't delete the discount.");
       }
     },
+    async loadBrands() {
+      try {
+        const { data } = await axios.get("/api/brands");
+        this.brands = data;
+        this.selectedBrands = this.selectedBrands.filter((name) => data.some((b) => b.name === name));
+      } catch (e) {
+        this.brands = [];
+      }
+    },
+    startMerge(names) {
+      // Default to the most-used spelling.
+      const ranked = this.brands.filter((b) => names.includes(b.name)).sort((a, b) => b.count - a.count);
+      this.merge = { open: true, brands: [...names], into: ranked[0]?.name || names[0], busy: false, error: "" };
+    },
+    async submitMerge() {
+      this.merge.busy = true;
+      this.merge.error = "";
+      try {
+        const { data } = await axios.post("/api/brands/merge", { brands: this.merge.brands, into: this.merge.into.trim() });
+        this.merge.open = false;
+        this.selectedBrands = [];
+        await this.loadBrands();
+        this.notify(`${data.beverages} beverage${data.beverages === 1 ? "" : "s"} now under ${data.into}`);
+      } catch (e) {
+        this.merge.error = e.response?.data?.message || e.message;
+      } finally {
+        this.merge.busy = false;
+      }
+    },
     async copy(text, label) {
       try {
         await navigator.clipboard.writeText(text);
@@ -219,6 +356,10 @@ export default {
 </script>
 
 <style scoped>
+.merge-suggestion {
+  border: 1px solid rgba(var(--v-theme-primary), 0.5);
+  border-radius: 8px;
+}
 .setup-steps {
   padding-left: 1.25rem;
 }

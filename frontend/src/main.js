@@ -34,6 +34,8 @@ const vuetify = createVuetify({
     VCard: { rounded: 'lg' },
     VBtn: { rounded: 'lg' },
     VChip: { rounded: 'lg' },
+    // The theme's default snackbar (surface-variant) is too low-contrast.
+    VSnackbar: { color: 'primary' },
     VTextField: { variant: 'outlined', density: 'comfortable' },
     VTextarea: { variant: 'outlined', density: 'comfortable' },
     VSelect: { variant: 'outlined', density: 'comfortable' },

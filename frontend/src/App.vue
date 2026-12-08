@@ -249,8 +249,11 @@ export default {
       this.syncUrl(true);
     },
     onSettingsToggled(open) {
-      // Discounts may have changed; bag prices depend on them.
-      if (!open) this.$refs.inventory?.refresh();
+      // Discounts or brand names may have changed.
+      if (!open) {
+        this.$refs.inventory?.refresh();
+        this.fetchBeverages();
+      }
     },
     onTabChange(newType) {
       this.selectedType = newType;
