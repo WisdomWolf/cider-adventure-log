@@ -8,7 +8,45 @@
         </v-btn>
       </v-card-title>
       <v-card-text>
-        <slot name="prepend" :form="form" :apply="applyPrefill"></slot>
+        <!-- Fill everything in from a product page -->
+        <div v-if="!isEdit" class="mb-2">
+          <div class="d-flex ga-2 align-start">
+            <v-text-field
+              v-model="lookupUrl"
+              label="Paste a product link"
+              placeholder="https://…"
+              prepend-inner-icon="mdi-link-variant"
+              type="url"
+              clearable
+              :disabled="looking"
+              @keyup.enter="lookup()"
+            ></v-text-field>
+            <v-btn
+              color="primary"
+              variant="tonal"
+              height="48"
+              :loading="looking"
+              :disabled="!lookupUrl"
+              @click="lookup()"
+            >Look up</v-btn>
+          </div>
+          <v-alert v-if="lookupNote" :type="lookupNote.type" variant="tonal" density="compact" class="mt-n2 mb-3">
+            {{ lookupNote.text }}
+          </v-alert>
+          <div v-if="variants.length > 1" class="mt-n1 mb-4">
+            <div class="text-caption text-medium-emphasis mb-1">Size</div>
+            <div class="d-flex flex-wrap ga-1">
+              <v-chip
+                v-for="(variant, i) in variants"
+                :key="i"
+                size="small"
+                color="coffee"
+                :variant="Number(form.weight_g) === variant.weight_g && Number(form.price) === variant.price ? 'flat' : 'tonal'"
+                @click="chooseVariant(variant)"
+              >{{ variantLabel(variant) }}</v-chip>
+            </div>
+          </div>
+        </div>
 
         <!-- Coffee: fixed when editing, pick existing or create new when adding -->
         <template v-if="isEdit || presetBeverage">
@@ -158,8 +196,11 @@ export default {
     presetBeverage: { type: Object, default: null },
     coffees: { type: Array, default: () => [] },
     vendors: { type: Array, default: () => [] },
-    // Values to start the form with (e.g. scraped from a product URL).
+    // Values to start the form with.
     prefill: { type: Object, default: null },
+    // Look up a product page as soon as the dialog opens: { url, page? }, where
+    // `page` is product data a bookmarklet collected in the user's browser.
+    autoLookup: { type: Object, default: null },
   },
   emits: ["update:modelValue", "saved"],
   data() {
@@ -171,6 +212,11 @@ export default {
       // Set once a new coffee is created, so retrying after a failed bag save
       // doesn't create the coffee twice.
       createdBeverageId: null,
+      imageWarning: false,
+      lookupUrl: "",
+      looking: false,
+      lookupNote: null,
+      variants: [],
       bagSizes: BAG_SIZES,
       restPresets: REST_DAY_PRESETS,
       timestampFields: TIMESTAMP_FIELDS,
@@ -212,6 +258,10 @@ export default {
       this.error = "";
       this.saving = false;
       this.createdBeverageId = null;
+      this.imageWarning = false;
+      this.lookupUrl = "";
+      this.lookupNote = null;
+      this.variants = [];
       this.form = emptyForm();
       this.coffeeMode = this.coffees.length ? "existing" : "new";
       if (this.bag) {
@@ -223,6 +273,58 @@ export default {
         }
       }
       if (this.prefill) this.applyPrefill(this.prefill);
+      if (this.autoLookup && !this.bag) {
+        this.lookupUrl = this.autoLookup.url || "";
+        this.lookup(this.autoLookup.page);
+      }
+    },
+    variantLabel(variant) {
+      const parts = [];
+      if (variant.weight_g) parts.push(variant.title && /oz|lb|g\b|kg/i.test(variant.title) ? variant.title : `${variant.weight_g}g`);
+      else if (variant.title) parts.push(variant.title);
+      if (variant.price !== null && variant.price !== undefined) parts.push(`$${variant.price.toFixed(2)}`);
+      return parts.join(" · ");
+    },
+    chooseVariant(variant) {
+      if (variant.weight_g) this.form.weight_g = variant.weight_g;
+      if (variant.price !== null && variant.price !== undefined) this.form.price = variant.price;
+    },
+    async lookup(page = null) {
+      if (!this.lookupUrl && !page) return;
+      this.looking = true;
+      this.lookupNote = null;
+      try {
+        const { data } = await axios.post("/api/scrape", { url: this.lookupUrl, ...(page ? { page } : {}) });
+        const bev = data.beverage || {};
+        const prefill = { ...data.bag };
+        if (data.match && !this.presetBeverage) {
+          prefill.beverage_id = data.match.beverage_id;
+        } else if (!this.presetBeverage) {
+          Object.assign(prefill, {
+            brand: bev.brand,
+            name: bev.name,
+            details: bev.details,
+            image_url: bev.image_url,
+            description: bev.description,
+          });
+        }
+        this.applyPrefill(prefill);
+        this.variants = data.variants || [];
+        if (data.blocked) {
+          this.lookupNote = { type: "warning", text: data.message };
+        } else if (data.match && !this.presetBeverage) {
+          this.lookupNote = { type: "info", text: `Looks like a reorder of ${data.match.brand} — ${data.match.name}.` };
+        } else if (!bev.name) {
+          this.lookupNote = { type: "warning", text: "Couldn't find product details on that page. Fill in what you can below." };
+        } else {
+          const found = Object.keys(bev.details || {}).length;
+          this.lookupNote = { type: "success", text: `Found ${bev.name}${found ? ` and ${found} detail${found === 1 ? "" : "s"}` : ""}. Check everything below.` };
+        }
+      } catch (error) {
+        this.lookupNote = { type: "error", text: error.response?.data?.message || error.message };
+      } finally {
+        this.looking = false;
+      }
     },
     // Merge suggested values (e.g. from a scraped product page) into the form.
     applyPrefill(prefill) {
@@ -256,10 +358,21 @@ export default {
       for (const [key, value] of Object.entries(this.form.newDetails)) {
         if (value !== null && value !== undefined && value !== "") data.append(key, value);
       }
-      if (this.form.newImageUrl) data.append("image_url", this.form.newImageUrl);
-      const { data: created } = await axios.post("/api/beverages", data, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const post = (body) => axios.post("/api/beverages", body, { headers: { "Content-Type": "multipart/form-data" } });
+      if (this.form.newImageUrl) {
+        const withImage = new FormData();
+        for (const [key, value] of data.entries()) withImage.append(key, value);
+        withImage.append("image_url", this.form.newImageUrl);
+        try {
+          const { data: created } = await post(withImage);
+          return created.id;
+        } catch (error) {
+          // The image host may refuse us; save the coffee without its picture.
+          if (!String(error.response?.data?.message || "").startsWith("Failed to fetch image")) throw error;
+          this.imageWarning = true;
+        }
+      }
+      const { data: created } = await post(data);
       return created.id;
     },
     bagPayload() {
@@ -303,7 +416,7 @@ export default {
             ...this.bagPayload(),
           }));
         }
-        this.$emit("saved", saved);
+        this.$emit("saved", saved, { imageSkipped: this.imageWarning });
         this.close();
       } catch (error) {
         this.error = error.response?.data?.message || error.message;

@@ -6,6 +6,7 @@ from .config import get_config
 from .extensions import cors, db, login_manager, migrate, server_session
 from .imports import import_bp
 from .inventory import inventory_bp
+from .scrape import scrape_bp
 from .routes import main_bp
 
 
@@ -26,6 +27,7 @@ def create_app():
     app.register_blueprint(auth_bp)
     app.register_blueprint(import_bp)
     app.register_blueprint(inventory_bp)
+    app.register_blueprint(scrape_bp)
 
     if app.config.get('SSO_ENABLED'):
         init_oidc(app)

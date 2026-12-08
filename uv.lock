@@ -136,6 +136,7 @@ dependencies = [
     { name = "pillow" },
     { name = "psycopg2-binary" },
     { name = "pyzbar" },
+    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -158,6 +159,7 @@ requires-dist = [
     { name = "pillow", specifier = "~=11.0" },
     { name = "psycopg2-binary", specifier = "~=2.9.11" },
     { name = "pyzbar", specifier = "~=0.1.9" },
+    { name = "requests", specifier = "~=2.32" },
 ]
 
 [package.metadata.requires-dev]

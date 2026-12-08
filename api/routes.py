@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from .extensions import db
 from .inventory import BadRequest, attach_review_draw
 from .models import BEVERAGE_TYPES, Barcode, Beverage, Rating
+from .safe_fetch import FetchError, fetch_image
 
 main_bp = Blueprint('main', __name__)
 
@@ -149,12 +150,9 @@ def add_beverage():
     # Handle image URL
     if 'image_url' in data and data['image_url']:
         try:
-            import requests
-            response = requests.get(data['image_url'])
-            if response.status_code == 200:
-                image = response.content  # Download and store the image as binary data
-        except Exception as e:
-            return jsonify({"message": "Failed to fetch image from URL", "error": str(e)}), 400
+            image = fetch_image(data['image_url'])
+        except FetchError as e:
+            return jsonify({"message": f"Failed to fetch image from URL: {e}"}), 400
 
     beverage = model_class(
         brand=data['brand'],
@@ -344,12 +342,9 @@ def update_beverage(beverage_id):
             beverage.image = image_file.read()
     elif 'image_url' in data and data['image_url']:
         try:
-            import requests
-            response = requests.get(data['image_url'])
-            if response.status_code == 200:
-                beverage.image = response.content
-        except Exception as e:
-            return jsonify({"message": "Failed to fetch image from URL", "error": str(e)}), 400
+            beverage.image = fetch_image(data['image_url'])
+        except FetchError as e:
+            return jsonify({"message": f"Failed to fetch image from URL: {e}"}), 400
 
     # Handle barcode update if provided
     if barcode := data.get('barcode'):

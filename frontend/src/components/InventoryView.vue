@@ -74,12 +74,9 @@
       :prefill="form.prefill"
       :coffees="coffees"
       :vendors="vendors"
+      :auto-lookup="form.autoLookup"
       @saved="onBagSaved"
-    >
-      <template #prepend="slotProps">
-        <slot name="bag-form-prepend" v-bind="slotProps"></slot>
-      </template>
-    </BagFormDialog>
+    />
 
     <CupDialog
       v-model="cup.open"
@@ -212,7 +209,7 @@ export default {
       coffees: [],
       loading: false,
       busyBagId: null,
-      form: { open: false, bag: null, presetBeverage: null, prefill: null },
+      form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
       dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
       split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
@@ -332,16 +329,16 @@ export default {
       this.snackbar.show = false;
       if (undo) await undo();
     },
-    openAddBag({ presetBeverage = null, prefill = null } = {}) {
-      this.form = { open: true, bag: null, presetBeverage, prefill };
+    openAddBag({ presetBeverage = null, prefill = null, autoLookup = null } = {}) {
+      this.form = { open: true, bag: null, presetBeverage, prefill, autoLookup };
     },
     openEditBag(bag) {
-      this.form = { open: true, bag, presetBeverage: null, prefill: null };
+      this.form = { open: true, bag, presetBeverage: null, prefill: null, autoLookup: null };
     },
-    async onBagSaved(bag) {
+    async onBagSaved(bag, { imageSkipped = false } = {}) {
       // A new coffee may have been created along with the bag.
       await this.refresh();
-      this.notify(`Saved ${this.bagTitle(bag)}`);
+      this.notify(imageSkipped ? `Saved ${this.bagTitle(bag)}, but its image couldn't be downloaded` : `Saved ${this.bagTitle(bag)}`);
     },
     async transition(bag, to) {
       this.busyBagId = bag.id;
