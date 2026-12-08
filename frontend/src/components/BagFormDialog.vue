@@ -485,10 +485,8 @@ export default {
       }
       for (const { key } of TIMESTAMP_FIELDS) {
         const value = this.form[key] || null;
-        const original = this.isEdit ? this.bag[key] : null;
         if (this.isEdit) {
-          // Keep the original time of day unless the date itself changed.
-          payload[key] = value && original && original.slice(0, 10) === value ? original : value;
+          payload[key] = value;
         } else if (value && this.visibleDateFields.some((f) => f.key === key)) {
           payload[key] = value;
         }

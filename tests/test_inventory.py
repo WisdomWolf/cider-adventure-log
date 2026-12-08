@@ -27,8 +27,8 @@ def test_wishlist_to_finished_stamps_timestamps(client, coffee):
         resp = client.post(f"/api/bags/{bag['id']}/transition", json={'to': to, 'at': at})
         assert resp.status_code == 200, resp.json
         assert resp.json['status'] == to
-        assert resp.json[field] == at + ':00'
-    assert resp.json['opened_at'] == '2026-12-10T07:00:00'
+        assert resp.json[field] == at[:10]
+    assert resp.json['opened_at'] == '2026-12-10'
 
 
 def test_invalid_transition_rejected(client, coffee):
@@ -39,8 +39,8 @@ def test_invalid_transition_rejected(client, coffee):
 
 def test_create_directly_open_stamps_received_and_opened(client, coffee):
     bag = make_bag(client, coffee, status='open', weight_g=250, at='2026-12-08T07:30')
-    assert bag['received_at'] == '2026-12-08T07:30:00'
-    assert bag['opened_at'] == '2026-12-08T07:30:00'
+    assert bag['received_at'] == '2026-12-08'
+    assert bag['opened_at'] == '2026-12-08'
 
 
 def test_only_coffee_has_inventory(client, app):
@@ -89,7 +89,7 @@ def test_split_into_frozen_portions(client, coffee):
         assert child['weight_g'] == 64
         assert child['roast_date'] == '2026-11-30'
         assert child['parent_bag_id'] == parent['id']
-        assert child['frozen_at'] == '2026-12-08T08:00:00'
+        assert child['frozen_at'] == '2026-12-08'
 
     # A portion thaws and gets used on its own.
     child = children[0]
@@ -265,3 +265,14 @@ def test_vendor_discount_validation(client):
     d = _beanz_discount(client)
     assert client.delete(f"/api/vendor-discounts/{d['id']}").status_code == 200
     assert client.get('/api/vendor-discounts').get_json() == []
+
+
+def test_lifecycle_dates_are_days(client, coffee):
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'status': 'frozen'}).get_json()
+    resp = client.put(f"/api/bags/{bag['id']}", json={'received_at': '2026-11-20', 'frozen_at': '2026-11-27'})
+    assert resp.status_code == 200
+    bag = client.get(f"/api/bags/{bag['id']}").get_json()
+    assert (bag['received_at'], bag['frozen_at']) == ('2026-11-20', '2026-11-27')
+    # A full timestamp is accepted and kept as its day.
+    bag = client.put(f"/api/bags/{bag['id']}", json={'frozen_at': '2026-11-28T21:15'}).get_json()
+    assert bag['frozen_at'] == '2026-11-28'

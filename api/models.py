@@ -286,12 +286,12 @@ class Bag(db.Model):
     roast_date: Mapped[Optional[date]]
     rest_days: Mapped[Optional[int]]
     notes: Mapped[Optional[str]]
-    ordered_at: Mapped[Optional[datetime]]
-    received_at: Mapped[Optional[datetime]]
-    frozen_at: Mapped[Optional[datetime]]
-    thawed_at: Mapped[Optional[datetime]]
-    opened_at: Mapped[Optional[datetime]]
-    finished_at: Mapped[Optional[datetime]]
+    ordered_at: Mapped[Optional[date]]
+    received_at: Mapped[Optional[date]]
+    frozen_at: Mapped[Optional[date]]
+    thawed_at: Mapped[Optional[date]]
+    opened_at: Mapped[Optional[date]]
+    finished_at: Mapped[Optional[date]]
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
         default=None,

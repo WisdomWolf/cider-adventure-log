@@ -118,7 +118,7 @@
           variant="flat"
           color="primary"
           size="small"
-          prepend-icon="mdi-star-outline"
+          prepend-icon="mdi-coffee-outline"
           @click="$emit('log-cup', bag)"
         >Log a cup</v-btn>
       </template>

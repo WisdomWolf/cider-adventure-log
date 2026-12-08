@@ -17,10 +17,11 @@ DEFAULT_DOSE_G = 16.0
 _TEXT_FIELDS = ('vendor', 'url', 'notes')
 _FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g')
 _INT_FIELDS = ('rest_days',)
-_DATE_FIELDS = ('roast_date',)
-_DATETIME_FIELDS = (
+# Lifecycle dates (day only, like roast_date; the names predate that).
+_LIFECYCLE_FIELDS = (
     'ordered_at', 'received_at', 'frozen_at', 'thawed_at', 'opened_at', 'finished_at',
 )
+_DATE_FIELDS = ('roast_date',) + _LIFECYCLE_FIELDS
 
 
 class BadRequest(ValueError):
@@ -52,6 +53,10 @@ def parse_date(raw, field):
         raise BadRequest(f"Invalid {field}: {raw!r}")
 
 
+def _day(value):
+    return value.date() if isinstance(value, datetime) else value
+
+
 def _number(raw, field, cast):
     if raw in (None, ''):
         return None
@@ -80,15 +85,13 @@ def _apply_bag_fields(bag, data):
     for field in _DATE_FIELDS:
         if field in data:
             setattr(bag, field, parse_date(data[field], field))
-    for field in _DATETIME_FIELDS:
-        if field in data:
-            setattr(bag, field, parse_datetime(data[field], field))
 
 
 def _stamp_transition(bag, to, at):
     """Records when a bag reached a status. Arriving in the house for the
     first time (resting, frozen or open straight from wishlist/ordered) also
     stamps received_at; leaving the freezer stamps thawed_at."""
+    at = _day(at)
     from_status = bag.status
     if from_status == 'wishlist' and to != 'cancelled':
         bag.lock_discount()
@@ -160,7 +163,7 @@ def create_bag():
     # without overwriting any timestamps the client supplied explicitly.
     bag.status = 'wishlist'
     if status != 'wishlist':
-        explicit = {f: getattr(bag, f) for f in _DATETIME_FIELDS}
+        explicit = {f: getattr(bag, f) for f in _LIFECYCLE_FIELDS}
         _stamp_transition(bag, status, at)
         for field, value in explicit.items():
             if value is not None:
@@ -271,9 +274,9 @@ def split_bag(bag_id):
             opened_at=bag.opened_at,
         )
         if status == 'frozen':
-            child.frozen_at = at
+            child.frozen_at = _day(at)
         elif status == 'open':
-            child.opened_at = child.opened_at or at
+            child.opened_at = child.opened_at or _day(at)
         db.session.add(child)
         children.append(child)
 
