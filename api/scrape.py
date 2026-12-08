@@ -341,7 +341,9 @@ def extract(page: dict) -> dict:
             'varietal': attrs.get('WEB_VARIETAL'),
             'process': attrs.get('WEB_PROCESS_OPTION'),
             'roast_level': attrs.get('WEB_ROASTLEVEL'),
-            'tasting_notes': attrs.get('WEB_ROASTERNOTES') or attrs.get('WEB_TASTING_NOTES'),
+            # WEB_TASTING_NOTES is the short list ("Blueberry, Cocoa Nib, Strawberry");
+            # WEB_ROASTERNOTES is the roaster's paragraph, used only when there's no list.
+            'tasting_notes': attrs.get('WEB_TASTING_NOTES') or attrs.get('WEB_ROASTERNOTES'),
         }
         for sku in (beanz.get('mainSkuData') or {}).values():
             if isinstance(sku, dict):

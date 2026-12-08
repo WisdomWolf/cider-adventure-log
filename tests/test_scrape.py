@@ -19,7 +19,9 @@ BEANZ_HTML = """<html><head>
         "PDP_IMG_PATH": "https://assets.beanz.com/x/panther-12oz.png?pdp", "productPrice": "24",
         "productDescriptions": "This medium roast single-origin filter coffee carries rich undertones of chocolate.",
         "WEB_COUNTRY": "Guatemala", "WEB_PROCESS_OPTION": "Washed", "WEB_ROASTLEVEL": "Medium Roast",
-        "WEB_VARIETAL": "Bourbon", "WEB_ROASTERNOTES": "Chocolate fudge, hazelnut, wild blackberry, silky body.",
+        "WEB_VARIETAL": "Bourbon",
+        "WEB_ROASTERNOTES": "When we sip this we taste chocolate fudge up front and blackberry in the finish.",
+        "WEB_TASTING_NOTES": "Chocolate Fudge, Hazelnut, Blackberry",
     },
     "mainSkuData": {"MBZ00180026012OZ": {"WEIGHT_IN_GRAMS": 340.194, "price": "24"}},
 }}}})
@@ -35,7 +37,7 @@ def test_beanz_extraction():
     assert bev['image_url'].startswith('https://assets.beanz.com/')
     assert bev['details'] == {
         'origin': 'Guatemala', 'varietal': 'Bourbon', 'process': 'Washed',
-        'roast_level': 'Medium Roast', 'tasting_notes': 'Chocolate fudge, hazelnut, wild blackberry, silky body.',
+        'roast_level': 'Medium Roast', 'tasting_notes': 'Chocolate Fudge, Hazelnut, Blackberry',
     }
     assert result['bag'] == {
         'vendor': 'Beanz', 'url': 'https://www.beanz.com/en-us/coffee/roasters/panther/x-00180026',
