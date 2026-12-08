@@ -97,9 +97,21 @@
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
 
         <div class="d-flex ga-3">
-          <v-text-field v-model="form.price" label="Price ($)" type="number" step="0.01" min="0"></v-text-field>
-          <v-text-field v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
+          <v-text-field v-model="form.price" label="List price ($)" type="number" step="0.01" min="0"></v-text-field>
+          <v-text-field
+            v-model="form.discount_pct"
+            label="% off"
+            type="number"
+            min="0"
+            max="100"
+            :placeholder="autoDiscount ? 'Auto' : '0'"
+            persistent-placeholder
+            class="flex-grow-0"
+            style="width: 110px;"
+          ></v-text-field>
         </div>
+        <div v-if="discountHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ discountHint }}</div>
+        <v-text-field v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
         <div class="d-flex flex-wrap ga-1 mt-n3 mb-4">
           <v-chip
             v-for="size in bagSizes"
@@ -157,7 +169,7 @@
 <script>
 import axios from "@/axios";
 import { BEVERAGE_TYPES } from "../beverageTypes";
-import { BAG_SIZES, BAG_STATUSES, REST_DAY_PRESETS } from "../inventory";
+import { BAG_SIZES, BAG_STATUSES, REST_DAY_PRESETS, matchVendorDiscount } from "../inventory";
 
 const TIMESTAMP_FIELDS = [
   { key: "ordered_at", label: "Ordered" },
@@ -180,6 +192,7 @@ function emptyForm() {
     vendor: "",
     url: "",
     price: "",
+    discount_pct: "",
     weight_g: "",
     roast_date: "",
     rest_days: "",
@@ -217,6 +230,7 @@ export default {
       looking: false,
       lookupNote: null,
       variants: [],
+      vendorDiscounts: [],
       bagSizes: BAG_SIZES,
       restPresets: REST_DAY_PRESETS,
       timestampFields: TIMESTAMP_FIELDS,
@@ -241,6 +255,22 @@ export default {
     coffeeDetailFields() {
       return BEVERAGE_TYPES.coffee.detailFields;
     },
+    autoDiscount() {
+      // A bag already bought keeps whatever discount it was saved with.
+      if (this.isEdit && this.bag.status !== "wishlist") return null;
+      return matchVendorDiscount(this.vendorDiscounts, this.form);
+    },
+    discountHint() {
+      const price = Number(this.form.price);
+      const explicit = this.form.discount_pct !== "" && this.form.discount_pct !== null;
+      const pct = explicit ? Number(this.form.discount_pct) : this.autoDiscount?.percent;
+      if (!pct) return "";
+      const paid = price > 0 ? ` · you pay $${(price * (1 - pct / 100)).toFixed(2)}` : "";
+      if (explicit) return `${pct}% off${paid}`;
+      const status = this.isEdit ? this.bag.status : this.form.status;
+      const when = status === "wishlist" ? "while it's switched on in Settings" : "and is saved with this bag";
+      return `${pct}% ${this.autoDiscount.vendor} discount applies automatically ${when}${paid}`;
+    },
   },
   watch: {
     modelValue(open) {
@@ -258,7 +288,16 @@ export default {
     beverageTitle(b) {
       return b ? `${b.brand} — ${b.name}` : "";
     },
+    async loadVendorDiscounts() {
+      try {
+        const { data } = await axios.get("/api/vendor-discounts");
+        this.vendorDiscounts = data;
+      } catch (e) {
+        this.vendorDiscounts = [];
+      }
+    },
     reset() {
+      this.loadVendorDiscounts();
       this.error = "";
       this.saving = false;
       this.createdBeverageId = null;
@@ -269,7 +308,7 @@ export default {
       this.form = emptyForm();
       this.coffeeMode = this.coffees.length ? "existing" : "new";
       if (this.bag) {
-        for (const key of ["vendor", "url", "price", "weight_g", "roast_date", "rest_days", "notes"]) {
+        for (const key of ["vendor", "url", "price", "discount_pct", "weight_g", "roast_date", "rest_days", "notes"]) {
           this.form[key] = this.bag[key] ?? "";
         }
         for (const { key } of TIMESTAMP_FIELDS) {
@@ -381,7 +420,7 @@ export default {
     },
     bagPayload() {
       const payload = {};
-      for (const key of ["vendor", "url", "price", "weight_g", "roast_date", "rest_days", "notes"]) {
+      for (const key of ["vendor", "url", "price", "discount_pct", "weight_g", "roast_date", "rest_days", "notes"]) {
         payload[key] = this.form[key] === "" ? null : this.form[key];
       }
       if (this.isEdit) {

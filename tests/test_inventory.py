@@ -207,3 +207,61 @@ def test_beverage_image_endpoint(client, app):
     db.session.add(plain)
     db.session.commit()
     assert client.get(f'/api/beverages/{plain.id}/image').status_code == 404
+
+
+# Vendor discounts
+
+def _beanz_discount(client, **overrides):
+    body = {'vendor': 'Beanz', 'domain': 'https://www.beanz.com/en-us', 'percent': 25, **overrides}
+    resp = client.post('/api/vendor-discounts', json=body)
+    assert resp.status_code == 201, resp.get_json()
+    return resp.get_json()
+
+
+def test_vendor_discount_applies_live_to_wishlist(client, coffee):
+    discount = _beanz_discount(client)
+    assert discount['domain'] == 'beanz.com'
+    bag = client.post('/api/bags', json={
+        'beverage_id': coffee, 'url': 'https://www.beanz.com/en-us/coffee/x', 'price': 20,
+    }).get_json()
+    assert bag['effective_discount_pct'] == 25
+    assert bag['discount_is_auto'] is True
+    assert bag['effective_price'] == 15.0
+    assert bag['discount_pct'] is None
+
+    client.put(f"/api/vendor-discounts/{discount['id']}", json={'active': False})
+    bag = client.get(f"/api/bags/{bag['id']}").get_json()
+    assert bag['effective_discount_pct'] is None
+    assert bag['effective_price'] == 20.0
+
+
+def test_vendor_discount_locked_in_when_ordered(client, coffee):
+    discount = _beanz_discount(client)
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'vendor': 'beanz', 'price': 20}).get_json()
+    bag = client.post(f"/api/bags/{bag['id']}/transition", json={'to': 'ordered'}).get_json()
+    assert bag['discount_pct'] == 25
+    client.put(f"/api/vendor-discounts/{discount['id']}", json={'active': False})
+    bag = client.get(f"/api/bags/{bag['id']}").get_json()
+    assert bag['effective_price'] == 15.0
+
+
+def test_vendor_discount_locked_in_when_added_as_bought(client, coffee):
+    _beanz_discount(client)
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'vendor': 'Beanz', 'price': 20, 'status': 'frozen'}).get_json()
+    assert bag['discount_pct'] == 25
+    other = client.post('/api/bags', json={'beverage_id': coffee, 'vendor': 'Methodical', 'price': 20, 'status': 'open'}).get_json()
+    assert other['discount_pct'] is None and other['effective_price'] == 20.0
+
+
+def test_explicit_zero_discount_overrides_vendor(client, coffee):
+    _beanz_discount(client)
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'vendor': 'Beanz', 'price': 20, 'discount_pct': 0}).get_json()
+    assert bag['effective_discount_pct'] == 0 and bag['effective_price'] == 20.0
+
+
+def test_vendor_discount_validation(client):
+    assert client.post('/api/vendor-discounts', json={'vendor': '', 'percent': 10}).status_code == 400
+    assert client.post('/api/vendor-discounts', json={'vendor': 'X', 'percent': 150}).status_code == 400
+    d = _beanz_discount(client)
+    assert client.delete(f"/api/vendor-discounts/{d['id']}").status_code == 200
+    assert client.get('/api/vendor-discounts').get_json() == []

@@ -54,7 +54,7 @@ function collector(appUrl, done) {
       binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     }
     const payload = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    done(appUrl + "?view=inventory#import=" + payload);
+    done(appUrl + "?type=coffee#import=" + payload);
   };
 
   // Shopify stores serve clean product JSON next to the page, same-origin.

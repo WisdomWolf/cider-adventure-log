@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
 from .extensions import db
-from .models import BAG_STATUSES, BAG_TRANSITIONS, Bag, Beverage, Draw
+from .models import BAG_STATUSES, BAG_TRANSITIONS, Bag, Beverage, Draw, VendorDiscount, active_vendor_discounts, clear_vendor_discount_cache
 
 inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
 
@@ -15,7 +15,7 @@ DEFAULT_DOSE_G = 16.0
 
 # Fields the client may set directly when creating or editing a bag.
 _TEXT_FIELDS = ('vendor', 'url', 'notes')
-_FLOAT_FIELDS = ('price', 'weight_g')
+_FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g')
 _INT_FIELDS = ('rest_days',)
 _DATE_FIELDS = ('roast_date',)
 _DATETIME_FIELDS = (
@@ -72,6 +72,8 @@ def _apply_bag_fields(bag, data):
     for field in _FLOAT_FIELDS:
         if field in data:
             setattr(bag, field, _number(data[field], field, float))
+    if bag.discount_pct is not None and bag.discount_pct > 100:
+        raise BadRequest("discount_pct can't be more than 100.")
     for field in _INT_FIELDS:
         if field in data:
             setattr(bag, field, _number(data[field], field, int))
@@ -88,6 +90,8 @@ def _stamp_transition(bag, to, at):
     first time (resting, frozen or open straight from wishlist/ordered) also
     stamps received_at; leaving the freezer stamps thawed_at."""
     from_status = bag.status
+    if from_status == 'wishlist' and to != 'cancelled':
+        bag.lock_discount()
     if to == 'ordered':
         bag.ordered_at = at
     if to in ('resting', 'frozen', 'open') and from_status in ('wishlist', 'ordered'):
@@ -144,6 +148,7 @@ def create_bag():
     if status not in BAG_STATUSES:
         return _error(f"Invalid status: {status!r}")
 
+    active_vendor_discounts()  # load before the new bag joins the session
     bag = Bag(beverage=beverage)
     try:
         _apply_bag_fields(bag, data)
@@ -362,3 +367,73 @@ def attach_review_draw(rating, beverage_id, data, at):
         if not bag or bag.beverage_id != beverage_id:
             raise BadRequest("That bag doesn't hold this coffee.")
         rating.draw = create_draw(bag, data.get('draw_grams'), at)
+
+
+# Standing vendor discounts (shared, like the inventory).
+
+def _discount_fields(discount, data):
+    if 'vendor' in data:
+        vendor = (data.get('vendor') or '').strip()
+        if not vendor:
+            raise BadRequest("vendor is required.")
+        discount.vendor = vendor
+    if 'domain' in data:
+        domain = (data.get('domain') or '').strip().lower()
+        domain = domain.removeprefix('https://').removeprefix('http://').removeprefix('www.').split('/')[0]
+        discount.domain = domain or None
+    if 'percent' in data:
+        percent = _number(data.get('percent'), 'percent', float)
+        if percent is None or not 0 < percent <= 100:
+            raise BadRequest("percent must be between 0 and 100.")
+        discount.percent = percent
+    if 'active' in data:
+        discount.active = bool(data['active'])
+
+
+@inventory_bp.route('/vendor-discounts', methods=['GET'])
+@login_required
+def list_vendor_discounts():
+    discounts = VendorDiscount.query.order_by(VendorDiscount.id).all()
+    return jsonify([d.to_dict() for d in discounts])
+
+
+@inventory_bp.route('/vendor-discounts', methods=['POST'])
+@login_required
+def create_vendor_discount():
+    data = request.get_json(silent=True) or {}
+    discount = VendorDiscount(active=True)
+    try:
+        _discount_fields(discount, {'vendor': None, 'percent': None, **data})
+    except BadRequest as e:
+        return _error(str(e))
+    db.session.add(discount)
+    db.session.commit()
+    clear_vendor_discount_cache()
+    return jsonify(discount.to_dict()), 201
+
+
+@inventory_bp.route('/vendor-discounts/<int:discount_id>', methods=['PUT'])
+@login_required
+def update_vendor_discount(discount_id):
+    discount = db.session.get(VendorDiscount, discount_id)
+    if not discount:
+        return _error("Discount not found", 404)
+    try:
+        _discount_fields(discount, request.get_json(silent=True) or {})
+    except BadRequest as e:
+        return _error(str(e))
+    db.session.commit()
+    clear_vendor_discount_cache()
+    return jsonify(discount.to_dict())
+
+
+@inventory_bp.route('/vendor-discounts/<int:discount_id>', methods=['DELETE'])
+@login_required
+def delete_vendor_discount(discount_id):
+    discount = db.session.get(VendorDiscount, discount_id)
+    if not discount:
+        return _error("Discount not found", 404)
+    db.session.delete(discount)
+    db.session.commit()
+    clear_vendor_discount_cache()
+    return jsonify({"message": "Discount deleted."})

@@ -23,7 +23,7 @@
       </v-container>
     </v-app-bar>
 
-    <SettingsPanel v-model="showSettings" />
+    <SettingsPanel v-model="showSettings" @update:model-value="onSettingsToggled" />
 
     <v-main>
       <v-container v-if="!authChecked">
@@ -32,31 +32,32 @@
       <LoginView v-else-if="!currentUser" @logged-in="handleLoggedIn" />
       <v-container v-else>
         <div v-if="!selectedBeverage">
+          <v-tabs :model-value="selectedType" color="primary" class="mb-4" @update:model-value="onTabChange">
+            <v-tab v-for="tab in typeTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</v-tab>
+          </v-tabs>
+          <!-- Coffee has a bag inventory alongside the list of coffees. -->
           <v-btn-toggle
+            v-if="selectedType === 'coffee'"
             :model-value="view"
             mandatory
             color="primary"
             variant="outlined"
-            density="comfortable"
+            density="compact"
             class="mb-4"
             @update:model-value="onViewChange"
           >
-            <v-btn value="inventory" prepend-icon="mdi-package-variant-closed">Inventory</v-btn>
-            <v-btn value="catalog" prepend-icon="mdi-format-list-bulleted">Catalog</v-btn>
+            <v-btn value="inventory" prepend-icon="mdi-package-variant-closed">My bags</v-btn>
+            <v-btn value="catalog" prepend-icon="mdi-format-list-bulleted">All coffees</v-btn>
           </v-btn-toggle>
           <InventoryView
-            v-if="view === 'inventory'"
+            v-if="showInventory"
             ref="inventory"
             :pending-import="pendingImport"
             @import-opened="pendingImport = null"
             @view-beverage="viewBeverage"
           />
-        </div>
-        <div v-if="!selectedBeverage && view === 'catalog'">
-          <v-tabs :model-value="selectedType" color="primary" class="mb-4" @update:model-value="onTabChange">
-            <v-tab v-for="tab in typeTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</v-tab>
-          </v-tabs>
           <BeverageTable
+            v-else
             :beverages="beverages"
             :beverageBrands="beverageBrands"
             :beverageNames="beverageNames"
@@ -141,8 +142,9 @@ export default {
   data() {
     return {
       typeTabs: [{ value: null, label: "All" }, ...BEVERAGE_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.title }))],
-      // Top-level page: "catalog" (all beverages) or "inventory" (coffee bags).
-      view: "catalog",
+      // Under the Coffee tab: "inventory" (bags, the default) or "catalog"
+      // (the list of coffees). Other tabs always show the catalog.
+      view: "inventory",
       // Product data from the bookmarklet/Shortcut, waiting to become a bag.
       pendingImport: null,
       selectedType: null,
@@ -167,6 +169,9 @@ export default {
     };
   },
   computed: {
+    showInventory() {
+      return this.selectedType === "coffee" && this.view === "inventory";
+    },
     isDark() {
       return isDarkThemeName(this.$vuetify.theme.global.name);
     },
@@ -192,6 +197,10 @@ export default {
         /* ignore */
       }
       this.selectedBeverage = null;
+      if (this.selectedType !== "coffee") {
+        this.selectedType = "coffee";
+        this.fetchBeverages();
+      }
       this.view = "inventory";
       this.pendingImport = data;
       this.syncUrl();
@@ -239,8 +248,13 @@ export default {
       if (newView === "catalog") this.fetchBeverages();
       this.syncUrl(true);
     },
+    onSettingsToggled(open) {
+      // Discounts may have changed; bag prices depend on them.
+      if (!open) this.$refs.inventory?.refresh();
+    },
     onTabChange(newType) {
       this.selectedType = newType;
+      if (newType === "coffee") this.view = "inventory";
       this.page = 1;
       this.fetchBeverages();
       this.syncUrl();
@@ -266,8 +280,8 @@ export default {
     },
     syncUrl(push = false) {
       const params = new URLSearchParams();
-      if (this.view !== "catalog") params.set("view", this.view);
       if (this.selectedType) params.set("type", this.selectedType);
+      if (this.selectedType === "coffee" && this.view === "catalog") params.set("view", "catalog");
       if (this.page > 1) params.set("page", this.page);
       if (this.itemsPerPage !== 10) params.set("perPage", this.itemsPerPage);
       if (this.sortBy && this.sortBy.length) {
@@ -285,8 +299,10 @@ export default {
     },
     async applyStateFromUrl() {
       const params = new URLSearchParams(window.location.search);
-      this.view = params.get("view") === "inventory" ? "inventory" : "catalog";
-      this.selectedType = params.get("type") || null;
+      // ?view=inventory on its own is the older inventory link (still used by
+      // bookmarklets already installed); it means the Coffee tab's bags.
+      this.selectedType = params.get("type") || (params.get("view") === "inventory" ? "coffee" : null);
+      this.view = params.get("view") === "catalog" ? "catalog" : "inventory";
       this.page = parseInt(params.get("page"), 10) || 1;
       this.itemsPerPage = parseInt(params.get("perPage"), 10) || 10;
 

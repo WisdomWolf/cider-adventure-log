@@ -1,7 +1,9 @@
 import base64
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
+from flask import g, has_app_context
 from flask_login import UserMixin
 from sqlalchemy import func
 from sqlalchemy.dialects import sqlite
@@ -276,7 +278,10 @@ class Bag(db.Model):
     status: Mapped[str] = mapped_column(nullable=False, default="wishlist", index=True)
     vendor: Mapped[Optional[str]]
     url: Mapped[Optional[str]]
+    # List price. discount_pct, once set, is the discount actually received;
+    # while it's unset, a wishlist bag shows any active vendor discount.
     price: Mapped[Optional[float]]
+    discount_pct: Mapped[Optional[float]]
     weight_g: Mapped[Optional[float]]
     roast_date: Mapped[Optional[date]]
     rest_days: Mapped[Optional[int]]
@@ -325,7 +330,33 @@ class Bag(db.Model):
             return self.roast_date + timedelta(days=self.rest_days)
         return None
 
+    def vendor_discount(self) -> Optional["VendorDiscount"]:
+        """The active vendor discount that applies to this bag, if any."""
+        with db.session.no_autoflush:
+            return next((d for d in active_vendor_discounts() if d.matches(self)), None)
+
+    @property
+    def effective_discount_pct(self) -> Optional[float]:
+        if self.discount_pct is not None:
+            return self.discount_pct
+        if self.status == 'wishlist':
+            discount = self.vendor_discount()
+            return discount.percent if discount else None
+        return None
+
+    def lock_discount(self):
+        """Records the vendor discount in effect when the bag is bought, so
+        later turning the discount off doesn't change what was paid."""
+        if self.discount_pct is None:
+            discount = self.vendor_discount()
+            if discount:
+                self.discount_pct = discount.percent
+
     def to_dict(self, include_beverage=True, include_draws=False) -> dict:
+        discount = self.effective_discount_pct
+        paid = None
+        if self.price is not None:
+            paid = round(self.price * (1 - (discount or 0) / 100), 2)
         data = {
             "id": self.id,
             "beverage_id": self.beverage_id,
@@ -335,6 +366,10 @@ class Bag(db.Model):
             "vendor": self.vendor,
             "url": self.url,
             "price": self.price,
+            "discount_pct": self.discount_pct,
+            "effective_discount_pct": discount,
+            "discount_is_auto": self.discount_pct is None and discount is not None,
+            "effective_price": paid,
             "weight_g": self.weight_g,
             "used_g": self.used_g,
             "split_g": self.split_g,
@@ -394,3 +429,50 @@ class Draw(db.Model):
             "at": _iso(self.at),
             "rating_id": self.rating.id if self.rating else None,
         }
+
+
+class VendorDiscount(db.Model):
+    """A standing discount at a shop (e.g. 25% at Beanz until a credit runs
+    out). Applies to bags whose vendor or product URL matches, while active."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vendor: Mapped[str] = mapped_column(nullable=False)
+    domain: Mapped[Optional[str]]
+    percent: Mapped[float] = mapped_column(nullable=False)
+    active: Mapped[bool] = mapped_column(nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        insert_default=func.now(),
+        default=None,
+        nullable=True
+    )
+
+    def matches(self, bag) -> bool:
+        if bag.vendor and bag.vendor.strip().lower() == self.vendor.strip().lower():
+            return True
+        if self.domain and bag.url:
+            host = (urlsplit(bag.url).hostname or '').lower()
+            domain = self.domain.strip().lower()
+            return host == domain or host.endswith('.' + domain)
+        return False
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "vendor": self.vendor,
+            "domain": self.domain,
+            "percent": self.percent,
+            "active": self.active,
+        }
+
+
+def active_vendor_discounts() -> list[VendorDiscount]:
+    """Active discounts, looked up once per request."""
+    if has_app_context():
+        if '_vendor_discounts' not in g:
+            g._vendor_discounts = VendorDiscount.query.filter_by(active=True).order_by(VendorDiscount.id).all()
+        return g._vendor_discounts
+    return VendorDiscount.query.filter_by(active=True).order_by(VendorDiscount.id).all()
+
+
+def clear_vendor_discount_cache():
+    if has_app_context():
+        g.pop('_vendor_discounts', None)

@@ -100,3 +100,23 @@ export const BAG_SIZES = [
 ];
 
 export const REST_DAY_PRESETS = [7, 14, 21, 28];
+
+// The active vendor discount (from Settings) that applies to a bag, matching
+// the server's rule: same vendor name, or a product URL on the shop's domain.
+export function matchVendorDiscount(discounts, { vendor, url }) {
+  const name = (vendor || "").trim().toLowerCase();
+  let host = "";
+  try {
+    host = url ? new URL(url).hostname.toLowerCase() : "";
+  } catch (e) {
+    host = "";
+  }
+  return (
+    (discounts || []).find((d) => {
+      if (!d.active) return false;
+      if (name && d.vendor.trim().toLowerCase() === name) return true;
+      const domain = (d.domain || "").toLowerCase();
+      return Boolean(domain && host && (host === domain || host.endsWith("." + domain)));
+    }) || null
+  );
+}

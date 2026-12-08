@@ -27,6 +27,52 @@
           </v-card>
         </div>
 
+        <p class="text-overline text-medium-emphasis mt-6 mb-1">Shop discounts</p>
+        <p class="text-body-2 mb-2">
+          Taken off the list price of wishlist bags from that shop while switched on, and saved with each bag when you
+          order it, so switching it off later doesn't change what you paid.
+        </p>
+        <div v-for="d in discounts" :key="d.id" class="d-flex align-center ga-2 mb-1">
+          <v-switch
+            :model-value="d.active"
+            color="primary"
+            density="compact"
+            hide-details
+            class="flex-grow-0"
+            :aria-label="`${d.vendor} discount on`"
+            @update:model-value="updateDiscount(d, { active: $event })"
+          ></v-switch>
+          <div class="flex-grow-1" style="min-width: 0;">
+            <div class="font-weight-bold">{{ d.percent }}% off at {{ d.vendor }}</div>
+            <div class="text-caption text-medium-emphasis text-truncate">
+              {{ d.active ? "On" : "Off" }}{{ d.domain ? ` · ${d.domain}` : "" }}
+            </div>
+          </div>
+          <v-btn icon size="small" variant="text" :aria-label="`Delete ${d.vendor} discount`" @click="deleteDiscount(d)">
+            <v-icon>mdi-trash-can-outline</v-icon>
+          </v-btn>
+        </div>
+        <div v-if="newDiscount.open" class="mt-2">
+          <div class="d-flex ga-2">
+            <v-text-field v-model="newDiscount.vendor" label="Shop" density="compact"></v-text-field>
+            <v-text-field v-model="newDiscount.percent" label="%" type="number" min="0" max="100" density="compact" style="max-width: 90px;"></v-text-field>
+          </div>
+          <v-text-field v-model="newDiscount.domain" label="Website (optional)" placeholder="beanz.com" density="compact"></v-text-field>
+          <div class="d-flex justify-end ga-2">
+            <v-btn size="small" variant="text" @click="newDiscount.open = false">Cancel</v-btn>
+            <v-btn
+              size="small"
+              color="primary"
+              variant="flat"
+              :disabled="!newDiscount.vendor || !(Number(newDiscount.percent) > 0)"
+              @click="addDiscount"
+            >Add</v-btn>
+          </div>
+        </div>
+        <v-btn v-else size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" class="mt-1" @click="newDiscount.open = true">
+          Add discount
+        </v-btn>
+
         <p class="text-overline text-medium-emphasis mt-6 mb-1">Add coffee from a roaster's site</p>
         <p class="text-body-2 mb-3">
           Pasting a product link into <strong>Add bag</strong> works for most roasters. For sites that block it,
@@ -81,6 +127,7 @@
 
 <script>
 import { THEME_FAMILIES, themeNameFor, familyFromThemeName, isDarkThemeName, setStoredTheme } from "../theme";
+import axios from "@/axios";
 import { bookmarkletCode, shortcutScript } from "../bookmarklet";
 
 export default {
@@ -98,6 +145,8 @@ export default {
       bookmarklet: bookmarkletCode(appUrl),
       shortcut: shortcutScript(appUrl),
       copied: { show: false, text: "" },
+      discounts: [],
+      newDiscount: { open: false, vendor: "", percent: "", domain: "" },
     };
   },
   computed: {
@@ -108,7 +157,50 @@ export default {
       return isDarkThemeName(this.$vuetify.theme.global.name);
     },
   },
+  watch: {
+    modelValue(open) {
+      if (open) this.loadDiscounts();
+    },
+  },
   methods: {
+    notify(text) {
+      this.copied = { show: true, text };
+    },
+    async loadDiscounts() {
+      try {
+        const { data } = await axios.get("/api/vendor-discounts");
+        this.discounts = data;
+      } catch (e) {
+        this.discounts = [];
+      }
+    },
+    async updateDiscount(discount, changes) {
+      try {
+        const { data } = await axios.put(`/api/vendor-discounts/${discount.id}`, changes);
+        Object.assign(discount, data);
+      } catch (e) {
+        this.notify(e.response?.data?.message || "Couldn't update the discount.");
+      }
+    },
+    async addDiscount() {
+      try {
+        const { vendor, percent, domain } = this.newDiscount;
+        const { data } = await axios.post("/api/vendor-discounts", { vendor, percent, domain });
+        this.discounts.push(data);
+        this.newDiscount = { open: false, vendor: "", percent: "", domain: "" };
+      } catch (e) {
+        this.notify(e.response?.data?.message || "Couldn't add the discount.");
+      }
+    },
+    async deleteDiscount(discount) {
+      if (!window.confirm(`Delete the ${discount.vendor} discount? Bags already ordered keep theirs.`)) return;
+      try {
+        await axios.delete(`/api/vendor-discounts/${discount.id}`);
+        this.discounts = this.discounts.filter((d) => d.id !== discount.id);
+      } catch (e) {
+        this.notify("Couldn't delete the discount.");
+      }
+    },
     async copy(text, label) {
       try {
         await navigator.clipboard.writeText(text);

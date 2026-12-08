@@ -55,7 +55,21 @@
             {{ bag.child_bag_ids.length }} portion{{ bag.child_bag_ids.length === 1 ? "" : "s" }} split off
           </v-chip>
           <v-chip v-if="bag.vendor" size="x-small" variant="tonal">{{ bag.vendor }}</v-chip>
-          <v-chip v-if="bag.price && preReceipt" size="x-small" variant="tonal">${{ bag.price.toFixed(2) }}</v-chip>
+          <v-chip v-if="bag.price && preReceipt" size="x-small" variant="tonal">
+            <template v-if="bag.effective_discount_pct">
+              <span class="text-decoration-line-through text-medium-emphasis mr-1">${{ bag.price.toFixed(2) }}</span>
+              ${{ bag.effective_price.toFixed(2) }}
+            </template>
+            <template v-else>${{ bag.price.toFixed(2) }}</template>
+          </v-chip>
+          <v-chip
+            v-if="bag.effective_discount_pct && preReceipt"
+            size="x-small"
+            variant="tonal"
+            color="success"
+            prepend-icon="mdi-tag-outline"
+            :title="bag.discount_is_auto ? 'Vendor discount from Settings' : 'Discount on this bag'"
+          >{{ bag.effective_discount_pct }}% off</v-chip>
           <v-chip v-if="bag.weight_g && preReceipt" size="x-small" variant="tonal">{{ formatGrams(bag.weight_g) }}</v-chip>
         </div>
 
@@ -81,6 +95,16 @@
     </div>
 
     <div class="d-flex flex-wrap justify-end ga-2 mt-2">
+      <v-btn
+        v-if="bag.url && bag.status === 'wishlist'"
+        :href="bag.url"
+        target="_blank"
+        rel="noopener"
+        variant="tonal"
+        color="primary"
+        size="small"
+        prepend-icon="mdi-cart-outline"
+      >Buy{{ bag.vendor ? ` at ${bag.vendor}` : "" }}</v-btn>
       <template v-if="bag.status === 'open'">
         <v-btn
           variant="tonal"
