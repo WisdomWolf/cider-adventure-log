@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/wisdomwolf/cider-adventure-log-frontend:sha-b674a60
+          image: ghcr.io/wisdomwolf/cider-adventure-log-frontend:sha-03530ee
           ports:
             - containerPort: 80
           resources:
