@@ -90,6 +90,13 @@
           :loading="busy"
           @click="$emit('draw', bag)"
         >{{ doseG }}g</v-btn>
+        <v-btn
+          variant="flat"
+          color="primary"
+          size="small"
+          prepend-icon="mdi-star-outline"
+          @click="$emit('log-cup', bag)"
+        >Log a cup</v-btn>
       </template>
       <v-btn
         v-if="primaryTransition"
@@ -123,7 +130,7 @@ export default {
     // Identical portions shown as one card; actions apply to this bag (one of them).
     groupCount: { type: Number, default: 1 },
   },
-  emits: ["transition", "draw", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  emits: ["transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
     return { doseG: DEFAULT_DOSE_G };
   },
