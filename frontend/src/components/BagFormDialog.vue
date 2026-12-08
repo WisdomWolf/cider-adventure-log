@@ -247,6 +247,10 @@ export default {
       if (open) this.reset();
     },
   },
+  mounted() {
+    // Created already open (e.g. a bookmarklet import on page load).
+    if (this.modelValue) this.reset();
+  },
   methods: {
     required(v) {
       return (v !== null && v !== undefined && String(v).trim() !== "") || "Required";

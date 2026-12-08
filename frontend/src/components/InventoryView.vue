@@ -202,7 +202,11 @@ const ACTIVE_STATUSES = ["open", "resting", "frozen", "ordered", "wishlist"];
 
 export default {
   components: { BagCard, BagFormDialog, CupDialog },
-  emits: ["view-beverage"],
+  props: {
+    // { url, page } collected by the bookmarklet/Shortcut on a product page.
+    pendingImport: { type: Object, default: null },
+  },
+  emits: ["view-beverage", "import-opened"],
   data() {
     return {
       bags: [],
@@ -255,6 +259,16 @@ export default {
     splitValid() {
       if (!this.split.portions.length || this.split.portions.some((p) => !(Number(p.weight_g) > 0))) return false;
       return this.split.bag?.remaining_g === null || this.splitLeftover >= -0.01;
+    },
+  },
+  watch: {
+    pendingImport: {
+      immediate: true,
+      handler(data) {
+        if (!data) return;
+        this.openAddBag({ autoLookup: data });
+        this.$emit("import-opened");
+      },
     },
   },
   mounted() {

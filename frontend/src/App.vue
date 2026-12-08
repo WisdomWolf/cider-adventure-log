@@ -47,6 +47,8 @@
           <InventoryView
             v-if="view === 'inventory'"
             ref="inventory"
+            :pending-import="pendingImport"
+            @import-opened="pendingImport = null"
             @view-beverage="viewBeverage"
           />
         </div>
@@ -100,6 +102,31 @@ import SettingsPanel from "./components/SettingsPanel.vue";
 import axios from "./axios";
 import { fetchCurrentUser, logout } from "./services/auth";
 import { BEVERAGE_TYPE_OPTIONS } from "./beverageTypes";
+import { decodeImportFragment } from "./bookmarklet";
+
+const PENDING_IMPORT_KEY = "cask-and-cup:pending-import";
+
+// The "Add to Cask & Cup" bookmarklet/Shortcut opens the app with product data
+// in #import=…. Stash it before anything else (an SSO login redirect would
+// drop the fragment) and clean it out of the address bar.
+function takeImportFromUrl() {
+  const data = decodeImportFragment(window.location.hash);
+  if (data) {
+    try {
+      sessionStorage.setItem(PENDING_IMPORT_KEY, JSON.stringify(data));
+    } catch (e) {
+      /* storage unavailable; still usable for this page load */
+    }
+    window.history.replaceState({}, "", window.location.pathname + window.location.search);
+    return data;
+  }
+  try {
+    const stored = sessionStorage.getItem(PENDING_IMPORT_KEY);
+    return stored ? JSON.parse(stored) : null;
+  } catch (e) {
+    return null;
+  }
+}
 import { getStoredTheme, setStoredTheme, themeNameFor, familyFromThemeName, isDarkThemeName } from "./theme";
 
 export default {
@@ -116,6 +143,8 @@ export default {
       typeTabs: [{ value: null, label: "All" }, ...BEVERAGE_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.title }))],
       // Top-level page: "catalog" (all beverages) or "inventory" (coffee bags).
       view: "catalog",
+      // Product data from the bookmarklet/Shortcut, waiting to become a bag.
+      pendingImport: null,
       selectedType: null,
       page: 1,
       itemsPerPage: 10,
@@ -151,7 +180,21 @@ export default {
     },
     async handleLoggedIn(user) {
       await this.applyStateFromUrl();
+      this.takePendingImport();
       this.currentUser = user;
+    },
+    takePendingImport() {
+      const data = takeImportFromUrl();
+      if (!data) return;
+      try {
+        sessionStorage.removeItem(PENDING_IMPORT_KEY);
+      } catch (e) {
+        /* ignore */
+      }
+      this.selectedBeverage = null;
+      this.view = "inventory";
+      this.pendingImport = data;
+      this.syncUrl();
     },
     async handleLogout() {
       try {
@@ -301,12 +344,16 @@ export default {
       }
     });
 
+    // Stash any bookmarklet import before the login check can redirect away.
+    takeImportFromUrl();
+
     try {
       this.currentUser = await fetchCurrentUser();
       if (this.currentUser) {
         // Restore list state (page/sort/etc.) before BeverageTable mounts, so it
         // doesn't briefly mount with an empty beverage list and clamp the page.
         await this.applyStateFromUrl();
+        this.takePendingImport();
       }
     } catch (error) {
       console.error("Error checking auth state:", error);
