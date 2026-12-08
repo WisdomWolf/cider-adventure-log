@@ -13,7 +13,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: migrate
-          image: ghcr.io/wisdomwolf/cider-adventure-log-api:sha-e210791
+          image: ghcr.io/wisdomwolf/cider-adventure-log-api:sha-e6de4cb
           command: ["flask", "db", "upgrade"]
           env:
             - name: APP_ENV
