@@ -125,6 +125,15 @@
           <div class="text-caption mt-1">
             <span class="font-mono font-weight-bold">{{ formatGrams(bag.remaining_g) }}</span>
             <span class="text-medium-emphasis"> left of {{ formatGrams(bag.weight_g - bag.split_g) }} · ~{{ cupsLeft }} cup{{ cupsLeft === 1 ? "" : "s" }}</span>
+            <template v-if="lastDose">
+              <span class="text-medium-emphasis"> · </span>
+              <a
+                href="#"
+                class="text-medium-emphasis last-dose"
+                title="Dose history"
+                @click.prevent="$emit('history', bag)"
+              >last dose {{ lastDose }}</a>
+            </template>
           </div>
         </div>
       </div>
@@ -236,6 +245,16 @@ export default {
     cupsLeft() {
       return Math.floor((this.bag.remaining_g || 0) / this.doseG);
     },
+    // When the most recent dose was logged, as short relative wording.
+    lastDose() {
+      if (!this.bag.last_draw_at) return "";
+      const days = daysSince(this.bag.last_draw_at);
+      if (days <= 0) return "today";
+      if (days === 1) return "yesterday";
+      if (days < 14) return `${days}d ago`;
+      if (days < 60) return `${Math.round(days / 7)}w ago`;
+      return `${Math.round(days / 30)}mo ago`;
+    },
     infoLines() {
       const bag = this.bag;
       const lines = [];
@@ -243,7 +262,7 @@ export default {
       // it rested before going into the freezer is what matters.
       const rested = daysBetween(bag.roast_date, bag.frozen_at);
       if (bag.roast_date && rested !== null && rested >= 0) {
-        lines.push(`Roasted ${formatShortDate(bag.roast_date)} · rested ${rested} day${rested === 1 ? "" : "s"} before freezing`);
+        lines.push(`Roasted ${formatShortDate(bag.roast_date)} · rested ${rested} day${rested === 1 ? "" : "s"}`);
       } else if (bag.roast_date) {
         const off = daysSince(bag.roast_date);
         lines.push(`Roasted ${formatShortDate(bag.roast_date)} · ${off}d off roast`);
@@ -254,14 +273,14 @@ export default {
       }
       if (bag.status === "ordered" && bag.ordered_at) lines.push(`Ordered ${formatShortDate(bag.ordered_at)}`);
       if (bag.status === "frozen" && bag.frozen_at) {
-        lines.push(bag.thawed_at
+        lines.push(bag.thawed_at && !bag.opened_at
           ? `Frozen ${formatShortDate(bag.frozen_at)} · thawed ${formatShortDate(bag.thawed_at)} before`
           : `Frozen ${formatShortDate(bag.frozen_at)}`);
       }
       if (bag.status === "frozen" && bag.weight_g && !bag.used_g && this.groupCount === 1) lines.push(`${formatGrams(bag.remaining_g)} frozen`);
       if (bag.status === "open" && bag.opened_at) {
         const opened = daysSince(bag.opened_at);
-        lines.push(`Opened ${opened === 0 ? "today" : `${opened}d ago`}${bag.thawed_at ? ` · thawed ${formatShortDate(bag.thawed_at)}` : ""}`);
+        lines.push(`Opened ${opened === 0 ? "today" : `${opened}d ago`}`);
       }
       if (bag.status === "finished" && bag.finished_at) lines.push(`Finished ${formatShortDate(bag.finished_at)}`);
       if (bag.notes) lines.push(bag.notes);
@@ -282,6 +301,12 @@ export default {
 </script>
 
 <style scoped>
+.last-dose {
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
 .bag-thumb-placeholder {
   width: 64px;
   height: 64px;
