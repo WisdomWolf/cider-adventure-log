@@ -11,12 +11,21 @@
     <v-progress-linear v-if="loading && !bags.length" indeterminate color="primary" class="mb-4"></v-progress-linear>
 
     <template v-for="section in activeSections" :key="section.status">
-      <div class="d-flex align-center ga-2 mt-5 mb-2">
+      <div
+        class="section-heading d-flex align-center ga-2 mt-5 mb-2"
+        role="button"
+        tabindex="0"
+        :aria-expanded="!isCollapsed(section.status)"
+        @click="toggleSection(section.status)"
+        @keydown.enter.prevent="toggleSection(section.status)"
+        @keydown.space.prevent="toggleSection(section.status)"
+      >
         <v-icon size="small" color="coffee">{{ section.icon }}</v-icon>
         <span class="font-display text-h6 font-weight-bold">{{ section.label }}</span>
         <span class="font-mono text-caption text-medium-emphasis">{{ section.count }}</span>
+        <v-icon size="small" class="text-medium-emphasis">{{ isCollapsed(section.status) ? "mdi-chevron-down" : "mdi-chevron-up" }}</v-icon>
       </div>
-      <v-row dense>
+      <v-row v-if="!isCollapsed(section.status)" dense>
         <v-col v-for="{ bag, count, groupKey, portion } in section.cards" :key="bag.id" cols="12" md="6">
           <BagCard
             :bag="bag"
@@ -203,6 +212,17 @@ import {
 
 const ACTIVE_STATUSES = ["open", "resting", "frozen", "ordered", "wishlist"];
 
+const COLLAPSED_KEY = "cask-and-cup:collapsed-bag-sections";
+
+function loadCollapsedSections() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch (e) {
+    return [];
+  }
+}
+
 export default {
   components: { BagCard, BagFormDialog, CupDialog },
   props: {
@@ -218,6 +238,8 @@ export default {
       busyBagId: null,
       // Portion groups the user has expanded to see each portion on its own.
       expandedGroups: [],
+      // Status sections the user has folded away; remembered on this device.
+      collapsedSections: loadCollapsedSections(),
       form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
       dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
@@ -324,6 +346,19 @@ export default {
         }
       }
       return cards;
+    },
+    isCollapsed(status) {
+      return this.collapsedSections.includes(status);
+    },
+    toggleSection(status) {
+      this.collapsedSections = this.isCollapsed(status)
+        ? this.collapsedSections.filter((s) => s !== status)
+        : [...this.collapsedSections, status];
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(this.collapsedSections));
+      } catch (e) {
+        // Storage unavailable (private mode); the sections just won't stay folded.
+      }
     },
     toggleGroup(key) {
       const i = this.expandedGroups.indexOf(key);
@@ -502,3 +537,10 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.section-heading {
+  cursor: pointer;
+  user-select: none;
+}
+</style>

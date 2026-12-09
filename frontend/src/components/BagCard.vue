@@ -263,6 +263,9 @@ export default {
       const rested = daysBetween(bag.roast_date, bag.frozen_at);
       if (bag.roast_date && rested !== null && rested >= 0) {
         lines.push(`Roasted ${formatShortDate(bag.roast_date)} · rested ${rested} day${rested === 1 ? "" : "s"}`);
+      } else if (bag.roast_date && (bag.status === "finished" || bag.status === "cancelled")) {
+        // Days off roast keeps counting after the bag is gone; it means nothing here.
+        lines.push(`Roasted ${formatShortDate(bag.roast_date)}`);
       } else if (bag.roast_date) {
         const off = daysSince(bag.roast_date);
         lines.push(`Roasted ${formatShortDate(bag.roast_date)} · ${off}d off roast`);
