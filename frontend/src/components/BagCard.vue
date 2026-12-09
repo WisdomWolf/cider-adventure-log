@@ -213,7 +213,14 @@ export default {
   },
   emits: ["toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
-    return { doseG: DEFAULT_DOSE_G };
+    return { doseG: DEFAULT_DOSE_G, now: Date.now() };
+  },
+  mounted() {
+    // Keeps "12m ago" current while the page stays open.
+    this.clock = setInterval(() => { this.now = Date.now(); }, 60000);
+  },
+  unmounted() {
+    clearInterval(this.clock);
   },
   computed: {
     onHand() {
@@ -249,7 +256,14 @@ export default {
     lastDose() {
       if (!this.bag.last_draw_at) return "";
       const days = daysSince(this.bag.last_draw_at);
-      if (days <= 0) return "today";
+      if (days <= 0) {
+        // Same day: dose times are local, to the minute.
+        const minutes = Math.floor((this.now - new Date(this.bag.last_draw_at)) / 60000);
+        if (!(minutes >= 1)) return "just now";
+        if (minutes < 60) return `${minutes}m ago`;
+        const hours = Math.floor(minutes / 60);
+        return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+      }
       if (days === 1) return "yesterday";
       if (days < 14) return `${days}d ago`;
       if (days < 60) return `${Math.round(days / 7)}w ago`;
