@@ -3,8 +3,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
-from flask import g, has_app_context
-from flask_login import UserMixin
+from flask import g, has_app_context, has_request_context
+from flask_login import UserMixin, current_user
 from sqlalchemy import func
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.dialects.postgresql import JSONB
@@ -17,6 +17,13 @@ from .extensions import db
 JSON_VARIANT = JSONB().with_variant(sqlite.JSON(), 'sqlite')
 
 
+# Options each user can set in Settings, with their allowed values.
+USER_PREFERENCES = {
+    # Whose ratings the stars on bag cards average: the viewer's or everyone's.
+    'rating_scope': {'default': 'mine', 'choices': ('mine', 'everyone')},
+}
+
+
 class User(UserMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True, nullable=False)
@@ -24,6 +31,8 @@ class User(UserMixin, db.Model):
     password_hash: Mapped[Optional[str]]
     authentik_sub: Mapped[Optional[str]] = mapped_column(unique=True, nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Per-user display options, e.g. {"rating_scope": "mine" | "everyone"}.
+    preferences: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON_VARIANT, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
         default=None,
@@ -31,6 +40,9 @@ class User(UserMixin, db.Model):
     )
 
     ratings: Mapped[list["Rating"]] = db.relationship(back_populates='user')
+
+    def preference(self, key):
+        return (self.preferences or {}).get(key, USER_PREFERENCES[key]['default'])
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -107,6 +119,7 @@ class Beverage(db.Model):
             "bags": [
                 b.to_dict(include_beverage=False)
                 for b in sorted(self.bags, key=lambda b: b.created_at or datetime.min, reverse=True)
+                if _viewer_owns(b)
             ],
             "details": self.type_details(),
         })
@@ -260,6 +273,13 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+def _viewer_owns(bag) -> bool:
+    """Bags are per user; outside a request (CLI, migrations) show all."""
+    if not has_request_context():
+        return True
+    return current_user.is_authenticated and bag.user_id == current_user.id
+
+
 UNDO_RECENT_HOURS = 24
 
 
@@ -275,6 +295,12 @@ class Bag(db.Model):
     )
     parent_bag_id: Mapped[Optional[int]] = mapped_column(
         db.ForeignKey('bag.id'),
+        nullable=True,
+        index=True
+    )
+    # Whose inventory this bag is in. Each user sees and changes only their own.
+    user_id: Mapped[Optional[int]] = mapped_column(
+        db.ForeignKey('user.id'),
         nullable=True,
         index=True
     )
@@ -339,7 +365,10 @@ class Bag(db.Model):
     def vendor_discount(self) -> Optional["VendorDiscount"]:
         """The active vendor discount that applies to this bag, if any."""
         with db.session.no_autoflush:
-            return next((d for d in active_vendor_discounts() if d.matches(self)), None)
+            return next(
+                (d for d in active_vendor_discounts() if d.user_id == self.user_id and d.matches(self)),
+                None
+            )
 
     @property
     def effective_discount_pct(self) -> Optional[float]:
@@ -372,6 +401,21 @@ class Bag(db.Model):
             except ValueError:
                 pass
         return {"from": step.get('from'), "to": step.get('to'), "recent": recent}
+
+    def _rating_summary(self) -> dict:
+        """The coffee's average score, over the viewer's own ratings or
+        everyone's, per the viewer's rating_scope preference."""
+        ratings = self.beverage.ratings
+        scope = 'everyone'
+        if has_request_context() and current_user.is_authenticated:
+            scope = current_user.preference('rating_scope')
+            if scope == 'mine':
+                ratings = [r for r in ratings if r.user_id == current_user.id]
+        return {
+            "average_rating": sum(r.score for r in ratings) / len(ratings) if ratings else None,
+            "rating_count": len(ratings),
+            "rating_scope": scope,
+        }
 
     def to_dict(self, include_beverage=True, include_draws=False) -> dict:
         discount = self.effective_discount_pct
@@ -417,8 +461,7 @@ class Bag(db.Model):
                 "brand": self.beverage.brand,
                 "name": self.beverage.name,
                 "has_image": self.beverage.image is not None,
-                "average_rating": self.beverage.average_rating,
-                "rating_count": len(self.beverage.ratings),
+                **self._rating_summary(),
                 "details": self.beverage.type_details(),
             }
         if include_draws:
@@ -461,6 +504,12 @@ class VendorDiscount(db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     vendor: Mapped[str] = mapped_column(nullable=False)
     domain: Mapped[Optional[str]]
+    # Discounts are per user: they apply to that user's bags only.
+    user_id: Mapped[Optional[int]] = mapped_column(
+        db.ForeignKey('user.id'),
+        nullable=True,
+        index=True
+    )
     percent: Mapped[float] = mapped_column(nullable=False)
     active: Mapped[bool] = mapped_column(nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

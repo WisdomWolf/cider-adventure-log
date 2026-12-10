@@ -27,9 +27,25 @@
           </v-card>
         </div>
 
+        <p class="text-overline text-medium-emphasis mt-6 mb-1">Ratings on bag cards</p>
+        <p class="text-body-2 mb-2">Whose ratings the stars on your coffee bags average.</p>
+        <v-btn-toggle
+          :model-value="ratingScope"
+          mandatory
+          color="primary"
+          variant="outlined"
+          density="comfortable"
+          divided
+          :disabled="!ratingScope"
+          @update:model-value="setRatingScope"
+        >
+          <v-btn value="mine" prepend-icon="mdi-account">Mine</v-btn>
+          <v-btn value="everyone" prepend-icon="mdi-account-group">Everyone's</v-btn>
+        </v-btn-toggle>
+
         <p class="text-overline text-medium-emphasis mt-6 mb-1">Shop discounts</p>
         <p class="text-body-2 mb-2">
-          Taken off the list price of wishlist bags from that shop while switched on, and saved with each bag when you
+          Your own discounts: taken off the list price of your wishlist bags from that shop while switched on, and saved with each bag when you
           order it, so switching it off later doesn't change what you paid.
         </p>
         <div v-for="d in discounts" :key="d.id" class="d-flex align-center ga-2 mb-1">
@@ -226,6 +242,7 @@ export default {
       shortcut: shortcutScript(appUrl),
       copied: { show: false, text: "" },
       discounts: [],
+      ratingScope: null,
       newDiscount: { open: false, vendor: "", percent: "", domain: "" },
       brands: [],
       brandFilter: "",
@@ -267,10 +284,29 @@ export default {
       if (open) {
         this.loadDiscounts();
         this.loadBrands();
+        this.loadPreferences();
       }
     },
   },
   methods: {
+    async loadPreferences() {
+      try {
+        const { data } = await axios.get("/api/auth/me");
+        this.ratingScope = data.preferences?.rating_scope || "mine";
+      } catch (error) {
+        this.ratingScope = "mine";
+      }
+    },
+    async setRatingScope(scope) {
+      const previous = this.ratingScope;
+      this.ratingScope = scope;
+      try {
+        await axios.put("/api/auth/preferences", { rating_scope: scope });
+      } catch (error) {
+        this.ratingScope = previous;
+        this.copied = { show: true, text: error.response?.data?.message || "Couldn't save that setting." };
+      }
+    },
     notify(text) {
       this.copied = { show: true, text };
     },

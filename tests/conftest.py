@@ -2,6 +2,7 @@ import os
 import tempfile
 
 import pytest
+from flask.testing import FlaskClient
 
 # api.app builds the app at import time, so point it at a throwaway SQLite
 # database before it's imported.
@@ -14,6 +15,20 @@ for _var in ('AUTHENTIK_ISSUER', 'AUTHENTIK_CLIENT_ID', 'AUTHENTIK_CLIENT_SECRET
 from api.app import app as flask_app  # noqa: E402
 from api.extensions import db  # noqa: E402
 from api.models import CoffeeDetails, User  # noqa: E402
+
+
+class _Client(FlaskClient):
+    """The fixtures keep one app context open for the whole test, so
+    Flask-Login's per-request user cache (g._login_user) would leak between
+    requests from different clients. Drop it before each request."""
+
+    def open(self, *args, **kwargs):
+        from flask import g
+        g.pop('_login_user', None)
+        return super().open(*args, **kwargs)
+
+
+flask_app.test_client_class = _Client
 
 
 @pytest.fixture

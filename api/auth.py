@@ -6,7 +6,7 @@ from flask_pyoidc.provider_configuration import ClientMetadata, ProviderConfigur
 from flask_pyoidc.user_session import UserSession
 
 from .extensions import db, login_manager
-from .models import User
+from .models import USER_PREFERENCES, User
 
 auth_bp = Blueprint('auth', __name__, url_prefix='/api/auth')
 
@@ -16,6 +16,7 @@ def _serialize_user(user):
         "id": user.id,
         "email": user.email,
         "display_name": user.display_name,
+        "preferences": {key: user.preference(key) for key in USER_PREFERENCES},
     }
 
 
@@ -57,6 +58,23 @@ def logout():
 @auth_bp.route('/me', methods=['GET'])
 @login_required
 def me():
+    return jsonify(_serialize_user(current_user))
+
+
+@auth_bp.route('/preferences', methods=['PUT'])
+@login_required
+def update_preferences():
+    data = request.get_json(silent=True) or {}
+    prefs = dict(current_user.preferences or {})
+    for key, value in data.items():
+        spec = USER_PREFERENCES.get(key)
+        if spec is None:
+            return jsonify({"message": f"Unknown preference: {key!r}"}), 400
+        if value not in spec['choices']:
+            return jsonify({"message": f"Invalid value for {key}: {value!r}"}), 400
+        prefs[key] = value
+    current_user.preferences = prefs  # reassign so the JSON change is saved
+    db.session.commit()
     return jsonify(_serialize_user(current_user))
 
 

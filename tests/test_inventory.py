@@ -360,3 +360,88 @@ def test_bag_shows_coffee_average_rating(client, coffee):
     bag = client.get(f"/api/bags/{bag['id']}").get_json()
     assert bag['beverage']['average_rating'] == 4.5
     assert bag['beverage']['rating_count'] == 2
+
+
+@pytest.fixture
+def other_client(app):
+    """A second household member, signed in on their own client."""
+    from api.extensions import db
+    from api.models import User
+    user = User(email='other@example.com', display_name='Other')
+    user.set_password('pw')
+    db.session.add(user)
+    db.session.commit()
+    other = app.test_client()
+    assert other.post('/api/auth/login', json={'email': 'other@example.com', 'password': 'pw'}).status_code == 200
+    return other
+
+
+def test_bags_are_per_user(client, other_client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    draw = client.post(f"/api/bags/{bag['id']}/draws", json={}).get_json()['draw']
+
+    assert other_client.get('/api/bags').get_json() == []
+    for method, url, body in [
+        ('get', f"/api/bags/{bag['id']}", None),
+        ('put', f"/api/bags/{bag['id']}", {'notes': 'mine now'}),
+        ('post', f"/api/bags/{bag['id']}/transition", {'to': 'finished'}),
+        ('post', f"/api/bags/{bag['id']}/undo", {}),
+        ('post', f"/api/bags/{bag['id']}/split", {'portions': [{'weight_g': 64}]}),
+        ('post', f"/api/bags/{bag['id']}/draws", {}),
+        ('put', f"/api/draws/{draw['id']}", {'grams': 30}),
+        ('delete', f"/api/draws/{draw['id']}", None),
+        ('delete', f"/api/bags/{bag['id']}", None),
+    ]:
+        resp = getattr(other_client, method)(url, json=body)
+        assert resp.status_code == 404, (method, url, resp.status_code)
+
+    # A review can't take a dose from someone else's bag either.
+    resp = other_client.post(f'/api/beverages/{coffee}/ratings', json={'score': 4, 'bag_id': bag['id']})
+    assert resp.status_code == 400
+
+    # The owner's bag is untouched, and the shared coffee only lists your own bags.
+    mine = client.get(f"/api/bags/{bag['id']}").get_json()
+    assert mine['status'] == 'open' and mine['remaining_g'] == 324
+    assert other_client.get(f'/api/beverages/{coffee}').get_json()['bags'] == []
+    assert len(client.get(f'/api/beverages/{coffee}').get_json()['bags']) == 1
+
+
+def test_split_portions_belong_to_the_owner(client, other_client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    resp = client.post(f"/api/bags/{bag['id']}/split", json={'portions': [{'weight_g': 64}, {'weight_g': 64}]})
+    assert resp.status_code == 201
+    assert len(client.get('/api/bags').get_json()) == 3
+    assert other_client.get('/api/bags').get_json() == []
+
+
+def test_vendor_discounts_are_per_user(client, other_client, coffee):
+    discount = _beanz_discount(client)
+    assert other_client.get('/api/vendor-discounts').get_json() == []
+    assert other_client.put(f"/api/vendor-discounts/{discount['id']}", json={'active': False}).status_code == 404
+    assert other_client.delete(f"/api/vendor-discounts/{discount['id']}").status_code == 404
+
+    # My discount applies to my wishlist bag, not to theirs from the same shop.
+    mine = make_bag(client, coffee, vendor='Beanz', price=20)
+    theirs = make_bag(other_client, coffee, vendor='Beanz', price=20)
+    assert mine['effective_discount_pct'] == discount['percent']
+    assert not theirs['effective_discount_pct']
+
+
+def test_rating_on_bag_defaults_to_mine_and_can_show_everyone(client, other_client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    assert client.post(f'/api/beverages/{coffee}/ratings', json={'score': 5, 'use_inventory': False}).status_code in (200, 201)
+    assert other_client.post(f'/api/beverages/{coffee}/ratings', json={'score': 2, 'use_inventory': False}).status_code in (200, 201)
+
+    assert client.get('/api/auth/me').get_json()['preferences'] == {'rating_scope': 'mine'}
+    beverage = client.get(f"/api/bags/{bag['id']}").get_json()['beverage']
+    assert (beverage['average_rating'], beverage['rating_count'], beverage['rating_scope']) == (5, 1, 'mine')
+
+    resp = client.put('/api/auth/preferences', json={'rating_scope': 'everyone'})
+    assert resp.status_code == 200 and resp.get_json()['preferences'] == {'rating_scope': 'everyone'}
+    beverage = client.get(f"/api/bags/{bag['id']}").get_json()['beverage']
+    assert (beverage['average_rating'], beverage['rating_count'], beverage['rating_scope']) == (3.5, 2, 'everyone')
+
+    # Preferences are per user and validated.
+    assert other_client.get('/api/auth/me').get_json()['preferences'] == {'rating_scope': 'mine'}
+    assert client.put('/api/auth/preferences', json={'rating_scope': 'nobody'}).status_code == 400
+    assert client.put('/api/auth/preferences', json={'colour': 'red'}).status_code == 400

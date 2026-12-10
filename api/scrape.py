@@ -471,6 +471,8 @@ def _norm(value):
 def find_match(url, brand, name):
     """An existing coffee this page is probably for (a reorder)."""
     if url:
+        # Bags are per user, but the coffee they hold is shared, so anyone's
+        # earlier bag from this URL identifies the coffee.
         bag = Bag.query.filter(Bag.url == url).order_by(Bag.id.desc()).first()
         if bag:
             return bag.beverage

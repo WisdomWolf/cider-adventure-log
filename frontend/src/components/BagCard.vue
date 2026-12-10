@@ -23,7 +23,7 @@
               <span
                 v-if="bag.beverage?.average_rating"
                 class="d-inline-flex align-center flex-shrink-0"
-                :title="`Average of ${bag.beverage.rating_count} rating${bag.beverage.rating_count === 1 ? '' : 's'}`"
+                :title="`${bag.beverage.rating_scope === 'mine' ? 'Your average' : 'Average'} of ${bag.beverage.rating_count} rating${bag.beverage.rating_count === 1 ? '' : 's'}`"
               >
                 <v-icon size="14" color="glow">mdi-star</v-icon>
                 <span class="font-mono font-weight-bold text-high-emphasis ml-1">{{ bag.beverage.average_rating.toFixed(1) }}</span>

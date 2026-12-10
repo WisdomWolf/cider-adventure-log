@@ -135,14 +135,32 @@ def _transition_with_undo(bag, to, at):
     bag.undo_stack = stack[-_UNDO_DEPTH:]
 
 
+# Inventory is per user. Every bag lookup goes through these two helpers, so a
+# future "shared bag" only has to widen them.
+
+def owned_bags():
+    """Query of the signed-in user's bags."""
+    return Bag.query.filter(Bag.user_id == current_user.id)
+
+
+def can_access_bag(bag):
+    return bag is not None and bag.user_id == current_user.id
+
+
 def _get_bag(bag_id):
-    return db.session.get(Bag, bag_id)
+    bag = db.session.get(Bag, bag_id)
+    return bag if can_access_bag(bag) else None
+
+
+def _get_draw(draw_id):
+    draw = db.session.get(Draw, draw_id)
+    return draw if draw and can_access_bag(draw.bag) else None
 
 
 @inventory_bp.route('/bags', methods=['GET'])
 @login_required
 def list_bags():
-    query = Bag.query
+    query = owned_bags()
     if statuses := request.args.get('status'):
         query = query.filter(Bag.status.in_(statuses.split(',')))
     if beverage_id := request.args.get('beverage_id', type=int):
@@ -175,7 +193,7 @@ def create_bag():
         return _error(f"Invalid status: {status!r}")
 
     active_vendor_discounts()  # load before the new bag joins the session
-    bag = Bag(beverage=beverage)
+    bag = Bag(beverage=beverage, user_id=current_user.id)
     try:
         _apply_bag_fields(bag, data)
         at = parse_datetime(data.get('at')) or datetime.now()
@@ -309,6 +327,7 @@ def split_bag(bag_id):
         child = Bag(
             beverage_id=bag.beverage_id,
             parent=bag,
+            user_id=bag.user_id,
             status=status,
             vendor=bag.vendor,
             url=bag.url,
@@ -351,7 +370,7 @@ def add_draw(bag_id):
 @inventory_bp.route('/draws/<int:draw_id>', methods=['PUT'])
 @login_required
 def update_draw(draw_id):
-    draw = db.session.get(Draw, draw_id)
+    draw = _get_draw(draw_id)
     if not draw:
         return _error("Draw not found", 404)
     data = request.get_json(silent=True) or {}
@@ -372,7 +391,7 @@ def update_draw(draw_id):
 @inventory_bp.route('/draws/<int:draw_id>', methods=['DELETE'])
 @login_required
 def delete_draw(draw_id):
-    draw = db.session.get(Draw, draw_id)
+    draw = _get_draw(draw_id)
     if not draw:
         return _error("Draw not found", 404)
     bag = draw.bag
@@ -405,20 +424,25 @@ def attach_review_draw(rating, beverage_id, data, at):
     which case a new draw of `draw_grams` (default 16) is created. Neither
     means the cup didn't come out of inventory (cafe, sample)."""
     if draw_id := data.get('draw_id'):
-        draw = db.session.get(Draw, draw_id)
+        draw = _get_draw(draw_id)
         if not draw or draw.bag.beverage_id != beverage_id:
             raise BadRequest("That dose doesn't belong to this coffee.")
         if draw.rating and draw.rating is not rating:
             raise BadRequest("That dose has already been reviewed.")
         rating.draw = draw
     elif bag_id := data.get('bag_id'):
-        bag = db.session.get(Bag, bag_id)
+        bag = _get_bag(bag_id)
         if not bag or bag.beverage_id != beverage_id:
             raise BadRequest("That bag doesn't hold this coffee.")
         rating.draw = create_draw(bag, data.get('draw_grams'), at)
 
 
-# Standing vendor discounts (shared, like the inventory).
+# Standing vendor discounts, per user like the inventory.
+
+def _get_discount(discount_id):
+    discount = db.session.get(VendorDiscount, discount_id)
+    return discount if discount and discount.user_id == current_user.id else None
+
 
 def _discount_fields(discount, data):
     if 'vendor' in data:
@@ -442,7 +466,7 @@ def _discount_fields(discount, data):
 @inventory_bp.route('/vendor-discounts', methods=['GET'])
 @login_required
 def list_vendor_discounts():
-    discounts = VendorDiscount.query.order_by(VendorDiscount.id).all()
+    discounts = VendorDiscount.query.filter_by(user_id=current_user.id).order_by(VendorDiscount.id).all()
     return jsonify([d.to_dict() for d in discounts])
 
 
@@ -450,7 +474,7 @@ def list_vendor_discounts():
 @login_required
 def create_vendor_discount():
     data = request.get_json(silent=True) or {}
-    discount = VendorDiscount(active=True)
+    discount = VendorDiscount(active=True, user_id=current_user.id)
     try:
         _discount_fields(discount, {'vendor': None, 'percent': None, **data})
     except BadRequest as e:
@@ -464,7 +488,7 @@ def create_vendor_discount():
 @inventory_bp.route('/vendor-discounts/<int:discount_id>', methods=['PUT'])
 @login_required
 def update_vendor_discount(discount_id):
-    discount = db.session.get(VendorDiscount, discount_id)
+    discount = _get_discount(discount_id)
     if not discount:
         return _error("Discount not found", 404)
     try:
@@ -479,7 +503,7 @@ def update_vendor_discount(discount_id):
 @inventory_bp.route('/vendor-discounts/<int:discount_id>', methods=['DELETE'])
 @login_required
 def delete_vendor_discount(discount_id):
-    discount = db.session.get(VendorDiscount, discount_id)
+    discount = _get_discount(discount_id)
     if not discount:
         return _error("Discount not found", 404)
     db.session.delete(discount)
