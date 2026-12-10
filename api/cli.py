@@ -31,5 +31,19 @@ def create_user(email, display_name, password, sso_only):
     click.echo(f"Created user '{user.email}' (id={user.id}){suffix}.")
 
 
+@user_cli.command('admin')
+@click.option('--email', required=True, help='Email of the account.')
+@click.option('--off', is_flag=True, default=False, help='Remove admin rights instead.')
+def set_admin(email, off):
+    """Grant admin rights to a password account. SSO accounts get them from
+    the Authentik admin group instead, re-checked at each SSO login."""
+    user = User.query.filter_by(email=email.strip().lower()).first()
+    if not user:
+        raise click.ClickException(f"No user with email '{email}'.")
+    user.is_admin = not off
+    db.session.commit()
+    click.echo(f"{user.email} is {'no longer' if off else 'now'} an admin.")
+
+
 def register_cli(app):
     app.cli.add_command(user_cli)

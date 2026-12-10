@@ -25,6 +25,8 @@ class BaseConfig:
     AUTHENTIK_CLIENT_ID = os.environ.get('AUTHENTIK_CLIENT_ID')
     AUTHENTIK_CLIENT_SECRET = os.environ.get('AUTHENTIK_CLIENT_SECRET')
     AUTHENTIK_AUTO_PROVISION_GROUP = os.environ.get('AUTHENTIK_AUTO_PROVISION_GROUP')
+    # Members of this Authentik group are app admins (e.g. the feedback inbox).
+    AUTHENTIK_ADMIN_GROUP = os.environ.get('AUTHENTIK_ADMIN_GROUP', 'caskandcup-admins')
     OIDC_REDIRECT_URI = os.environ.get('AUTHENTIK_REDIRECT_URI')
 
     SSO_ENABLED = bool(

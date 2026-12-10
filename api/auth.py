@@ -16,6 +16,7 @@ def _serialize_user(user):
         "id": user.id,
         "email": user.email,
         "display_name": user.display_name,
+        "is_admin": bool(user.is_admin),
         "preferences": {key: user.preference(key) for key in USER_PREFERENCES},
     }
 
@@ -111,6 +112,10 @@ def _resolve_sso_user(claims):
 
     if sub and not user.authentik_sub:
         user.authentik_sub = sub
+
+    # Admin rights follow the Authentik group, re-checked at every SSO login.
+    admin_group = current_app.config.get('AUTHENTIK_ADMIN_GROUP')
+    user.is_admin = bool(admin_group and admin_group in (claims.get('groups') or []))
 
     db.session.commit()
     return user

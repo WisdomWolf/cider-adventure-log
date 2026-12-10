@@ -31,6 +31,9 @@ class User(UserMixin, db.Model):
     password_hash: Mapped[Optional[str]]
     authentik_sub: Mapped[Optional[str]] = mapped_column(unique=True, nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Set from the Authentik admin group at each SSO login (or the CLI for
+    # password accounts). Admins can read and triage everyone's feedback.
+    is_admin: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=db.false())
     # Per-user display options, e.g. {"rating_scope": "mine" | "everyone"}.
     preferences: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON_VARIANT, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -549,3 +552,56 @@ def active_vendor_discounts() -> list[VendorDiscount]:
 def clear_vendor_discount_cache():
     if has_app_context():
         g.pop('_vendor_discounts', None)
+
+
+FEEDBACK_KINDS = ('bug', 'idea', 'other')
+FEEDBACK_STATUSES = ('new', 'planned', 'done', 'wontfix')
+
+
+class Feedback(db.Model):
+    """A bug report or idea sent from the app's feedback form."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(db.ForeignKey('user.id'), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(nullable=False, default='bug')
+    message: Mapped[str] = mapped_column(db.Text, nullable=False)
+    # What the app knew when it was sent: page, build, browser, screen size.
+    context: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON_VARIANT, nullable=True)
+    status: Mapped[str] = mapped_column(nullable=False, default='new', index=True)
+    created_at: Mapped[datetime] = mapped_column(insert_default=func.now(), default=None, nullable=True)
+    updated_at: Mapped[Optional[datetime]]
+
+    user: Mapped["User"] = db.relationship()
+    attachments: Mapped[list["FeedbackAttachment"]] = db.relationship(
+        back_populates="feedback",
+        cascade="all, delete-orphan",
+        order_by="FeedbackAttachment.id"
+    )
+
+    def to_dict(self, include_sender=False) -> dict:
+        data = {
+            "id": self.id,
+            "kind": self.kind,
+            "message": self.message,
+            "context": self.context or {},
+            "status": self.status,
+            "created_at": _iso(self.created_at),
+            "updated_at": _iso(self.updated_at),
+            "attachment_ids": [a.id for a in self.attachments],
+        }
+        if include_sender:
+            data["sender"] = self.user.display_name or self.user.email
+        return data
+
+
+class FeedbackAttachment(db.Model):
+    """A screenshot attached to feedback, re-encoded on upload."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(
+        db.ForeignKey('feedback.id', ondelete='CASCADE'),
+        nullable=False,
+        index=True
+    )
+    content_type: Mapped[str] = mapped_column(nullable=False)
+    data = mapped_column(db.LargeBinary, nullable=False)
+
+    feedback: Mapped["Feedback"] = db.relationship(back_populates="attachments")

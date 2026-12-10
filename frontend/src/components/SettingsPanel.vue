@@ -8,6 +8,19 @@
         </v-btn>
       </v-card-title>
       <v-card-text>
+        <template v-if="isAdmin">
+          <p class="text-overline text-medium-emphasis mb-2">Admin</p>
+          <v-card variant="outlined" class="pa-3 mb-6 d-flex align-center clickable-row" @click="$emit('open-inbox')">
+            <v-icon class="mr-3" color="primary">mdi-inbox-outline</v-icon>
+            <div class="flex-grow-1">
+              <div class="font-weight-bold">Feedback inbox</div>
+              <div class="text-caption text-medium-emphasis">Bug reports and ideas from everyone</div>
+            </div>
+            <v-chip v-if="feedbackNew" size="small" color="error" variant="flat">{{ feedbackNew }} new</v-chip>
+            <v-icon v-else>mdi-chevron-right</v-icon>
+          </v-card>
+        </template>
+
         <p class="text-overline text-medium-emphasis mb-2">Appearance</p>
         <div class="d-flex flex-column ga-2">
           <v-card
@@ -232,8 +245,10 @@ export default {
       type: Boolean,
       default: false,
     },
+    isAdmin: { type: Boolean, default: false },
+    feedbackNew: { type: Number, default: 0 },
   },
-  emits: ["update:modelValue"],
+  emits: ["update:modelValue", "open-inbox"],
   data() {
     const appUrl = window.location.origin + "/";
     return {

@@ -16,14 +16,35 @@
         >
           <v-icon>{{ isDark ? "mdi-weather-sunny" : "mdi-weather-night" }}</v-icon>
         </v-btn>
-        <v-btn icon variant="text" size="small" title="Settings" @click="showSettings = true">
-          <v-icon>mdi-cog</v-icon>
+        <v-btn icon variant="text" size="small" title="Send feedback" aria-label="Send feedback" @click="showFeedback = true">
+          <v-icon>mdi-message-alert-outline</v-icon>
+        </v-btn>
+        <v-btn
+          icon
+          variant="text"
+          size="small"
+          :title="feedbackNew ? `Settings · ${feedbackNew} new feedback` : 'Settings'"
+          aria-label="Settings"
+          @click="showSettings = true"
+        >
+          <v-badge v-if="feedbackNew" :content="feedbackNew" color="error" floating>
+            <v-icon>mdi-cog</v-icon>
+          </v-badge>
+          <v-icon v-else>mdi-cog</v-icon>
         </v-btn>
         <v-btn size="small" variant="text" @click="handleLogout">Log out</v-btn>
       </v-container>
     </v-app-bar>
 
-    <SettingsPanel v-model="showSettings" @update:model-value="onSettingsToggled" />
+    <SettingsPanel
+      v-model="showSettings"
+      :is-admin="Boolean(currentUser?.is_admin)"
+      :feedback-new="feedbackNew"
+      @update:model-value="onSettingsToggled"
+      @open-inbox="showInbox = true"
+    />
+    <FeedbackDialog v-model="showFeedback" :view="feedbackView" />
+    <FeedbackInbox v-if="currentUser?.is_admin" v-model="showInbox" @changed="loadFeedbackSummary" />
 
     <v-main>
       <v-container v-if="!authChecked">
@@ -100,6 +121,8 @@ import InventoryView from "./components/InventoryView.vue";
 import BeverageForm from "./components/BeverageForm.vue";
 import LoginView from "./components/LoginView.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
+import FeedbackDialog from "./components/FeedbackDialog.vue";
+import FeedbackInbox from "./components/FeedbackInbox.vue";
 import axios from "./axios";
 import { fetchCurrentUser, logout } from "./services/auth";
 import { BEVERAGE_TYPE_OPTIONS } from "./beverageTypes";
@@ -138,6 +161,8 @@ export default {
     InventoryView,
     LoginView,
     SettingsPanel,
+    FeedbackDialog,
+    FeedbackInbox,
   },
   data() {
     return {
@@ -158,6 +183,10 @@ export default {
       authChecked: false,
       currentUser: null,
       showSettings: false,
+      showFeedback: false,
+      showInbox: false,
+      // New (untriaged) feedback, for admins' badge.
+      feedbackNew: 0,
       buildDate: new Date(__BUILD_TIME__).toLocaleString('en-US', {
         month: 'short',
         day: 'numeric',
@@ -172,11 +201,36 @@ export default {
     showInventory() {
       return this.selectedType === "coffee" && this.view === "inventory";
     },
+    // Where the user is, in words, for feedback reports.
+    feedbackView() {
+      const tab = this.typeTabs.find((t) => t.value === this.selectedType)?.label || "All";
+      if (this.selectedBeverage) return `${tab} › ${this.selectedBeverage.brand || ""} ${this.selectedBeverage.name || ""}`.trim();
+      if (this.selectedType === "coffee") return `${tab} › ${this.view === "inventory" ? "My bags" : "All coffees"}`;
+      return tab;
+    },
     isDark() {
       return isDarkThemeName(this.$vuetify.theme.global.name);
     },
   },
+  watch: {
+    currentUser(user) {
+      if (user?.is_admin) this.loadFeedbackSummary();
+      else this.feedbackNew = 0;
+    },
+    showInbox(open) {
+      if (!open) this.loadFeedbackSummary();
+    },
+  },
   methods: {
+    async loadFeedbackSummary() {
+      if (!this.currentUser?.is_admin) return;
+      try {
+        const { data } = await axios.get("/api/feedback/summary");
+        this.feedbackNew = data.new;
+      } catch (e) {
+        this.feedbackNew = 0;
+      }
+    },
     toggleTheme() {
       const family = familyFromThemeName(this.$vuetify.theme.global.name);
       const next = themeNameFor(family, !this.isDark);
