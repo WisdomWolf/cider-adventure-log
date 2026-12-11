@@ -53,6 +53,10 @@ def login():
 @login_required
 def logout():
     logout_user()
+    # Also drop the stored SSO session (tokens and claims). Otherwise the next
+    # "Log in with SSO" reuses the old claims instead of asking Authentik
+    # again, so group changes (e.g. the admin group) never take effect.
+    flask.session.clear()
     return '', 204
 
 

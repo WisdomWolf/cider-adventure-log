@@ -112,3 +112,13 @@ def test_admin_follows_authentik_group(app):
     with app.test_request_context():
         assert _resolve_sso_user({'sub': 's1', 'email': 'sso@example.com', 'groups': ['caskandcup-admins']}).is_admin
         assert not _resolve_sso_user({'sub': 's1', 'email': 'sso@example.com', 'groups': ['homelab-users']}).is_admin
+
+
+def test_logout_forgets_stored_sso_claims(admin_client):
+    # A stale SSO session would make the next SSO login reuse old group claims.
+    with admin_client.session_transaction() as sess:
+        sess['userinfo'] = {'groups': ['old']}
+        sess['id_token'] = {'groups': ['old']}
+    assert admin_client.post('/api/auth/logout').status_code == 204
+    with admin_client.session_transaction() as sess:
+        assert 'userinfo' not in sess and 'id_token' not in sess
