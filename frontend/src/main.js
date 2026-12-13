@@ -9,6 +9,7 @@ import * as directives from 'vuetify/directives'
 
 import './assets/fonts.css'
 import App from './App.vue'
+import { watchForUpdates } from './updateCheck'
 import {
   cellarDark, cellarLight,
   ledgerDark, ledgerLight,
@@ -47,3 +48,5 @@ const vuetify = createVuetify({
 createApp(App)
   .use(vuetify)
   .mount('#app')
+
+watchForUpdates()
