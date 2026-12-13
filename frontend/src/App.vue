@@ -109,13 +109,19 @@
     </v-main>
 
     <v-footer app color="background" class="justify-center text-caption text-medium-emphasis font-mono">
-      Built {{ buildDate }}
+      <button type="button" class="build-link" title="What's new" @click="openReleaseNotes">
+        Built {{ buildDate }}
+        <span v-if="unseenNotes" class="new-dot" aria-label="New release notes"></span>
+      </button>
     </v-footer>
+    <ReleaseNotes v-model="showReleaseNotes" :build-date="buildDate" />
   </v-app>
 </template>
 
 <script>
 import BeverageTable from "./components/BeverageTable.vue";
+import ReleaseNotes from "./components/ReleaseNotes.vue";
+import { LATEST_RELEASE } from "./releaseNotes";
 import BeverageDetails from "./components/BeverageDetails.vue";
 import InventoryView from "./components/InventoryView.vue";
 import BeverageForm from "./components/BeverageForm.vue";
@@ -130,6 +136,15 @@ import { decodeImportFragment } from "./bookmarklet";
 
 const PENDING_IMPORT_KEY = "cask-and-cup:pending-import";
 const LAST_TAB_KEY = "cask-and-cup:last-tab";
+const NOTES_SEEN_KEY = "cask-and-cup:release-notes-seen";
+
+function lastSeenRelease() {
+  try {
+    return localStorage.getItem(NOTES_SEEN_KEY) || "";
+  } catch (e) {
+    return LATEST_RELEASE; // Can't remember what was seen: don't nag.
+  }
+}
 
 // The "Add to Cask & Cup" bookmarklet/Shortcut opens the app with product data
 // in #import=…. Stash it before anything else (an SSO login redirect would
@@ -157,6 +172,7 @@ import { getStoredTheme, setStoredTheme, themeNameFor, familyFromThemeName, isDa
 export default {
   components: {
     BeverageTable,
+    ReleaseNotes,
     BeverageDetails,
     BeverageForm,
     InventoryView,
@@ -186,6 +202,8 @@ export default {
       showSettings: false,
       showFeedback: false,
       showInbox: false,
+      showReleaseNotes: false,
+      unseenNotes: lastSeenRelease() < LATEST_RELEASE,
       // New (untriaged) feedback, for admins' badge.
       feedbackNew: 0,
       buildDate: new Date(__BUILD_TIME__).toLocaleString('en-US', {
@@ -356,6 +374,15 @@ export default {
         window.history.replaceState({}, "", url);
       }
     },
+    openReleaseNotes() {
+      this.showReleaseNotes = true;
+      this.unseenNotes = false;
+      try {
+        localStorage.setItem(NOTES_SEEN_KEY, LATEST_RELEASE);
+      } catch (e) {
+        /* ignore */
+      }
+    },
     rememberTab() {
       try {
         localStorage.setItem(LAST_TAB_KEY, JSON.stringify({ type: this.selectedType, view: this.view }));
@@ -463,3 +490,25 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.build-link {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.new-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-primary));
+}
+</style>

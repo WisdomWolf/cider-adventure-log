@@ -1,0 +1,46 @@
+// What's new, newest first. Add an entry (or add to today's) with every
+// user-facing change; shown from the build date in the footer.
+// `date` is the release day (YYYY-MM-DD); `items` are short, plain-English lines.
+
+export const RELEASE_NOTES = [
+  {
+    date: "2026-12-13",
+    items: [
+      "Release notes: tap the build date at the bottom of the page to see what's changed.",
+      "Stay signed in for 90 days instead of signing in again every time the app is closed.",
+      "The app reopens on the tab you used last, such as Coffee › My bags.",
+      "The app updates itself to the latest version when you open it.",
+    ],
+  },
+  {
+    date: "2026-12-11",
+    items: ["Signing out and back in now picks up changes to your account's groups."],
+  },
+  {
+    date: "2026-12-10",
+    items: [
+      "Send feedback: report a bug or suggest an idea from the speech-bubble button, with up to 3 screenshots. The Sent tab shows its status.",
+      "Coffee bags, shop discounts and star ratings on bag cards are now your own. Choose whose ratings bag cards show in Settings.",
+    ],
+  },
+  {
+    date: "2026-12-09",
+    items: [
+      "New Cask & Cup icon.",
+      "Bag cards show when you last logged a cup (just now, 2 hours ago, yesterday…).",
+      "Tap a section heading on My bags to collapse or expand it.",
+      "Tidier bag cards: shorter rest wording, no thaw date once opened, no days-off-roast on finished bags.",
+    ],
+  },
+  {
+    date: "2026-12-08",
+    items: [
+      "Coffee inventory: track bags under the Coffee tab, log cups from a bag, split and freeze portions, and undo status changes.",
+      "Add a coffee from a shop link, or with the bookmarklet / iOS Shortcut.",
+      "Buy links, shop discounts and the coffee's average rating on bag cards.",
+      "Merge duplicate brands in Settings.",
+    ],
+  },
+];
+
+export const LATEST_RELEASE = RELEASE_NOTES[0]?.date || "";
