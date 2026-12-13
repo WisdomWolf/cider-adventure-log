@@ -122,3 +122,13 @@ def test_logout_forgets_stored_sso_claims(admin_client):
     assert admin_client.post('/api/auth/logout').status_code == 204
     with admin_client.session_transaction() as sess:
         assert 'userinfo' not in sess and 'id_token' not in sess
+
+
+def test_login_cookie_outlives_the_browser_session(app):
+    # A browser-session cookie is dropped whenever a phone kills the home-screen
+    # app, forcing a fresh SSO login; the session cookie must carry an expiry.
+    c = app.test_client()
+    resp = c.post('/api/auth/login', json={'email': 'tester@example.com', 'password': 'pw'})
+    assert resp.status_code == 200
+    cookie = next(h for h in resp.headers.getlist('Set-Cookie') if h.startswith('session='))
+    assert 'Expires=' in cookie and 'HttpOnly' in cookie

@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 
 
 def _bool_env(name, default=False):
@@ -18,8 +19,15 @@ class BaseConfig:
     # Server-side sessions (Flask-Session); the cookie only holds the session ID.
     SESSION_TYPE = 'sqlalchemy'
     SESSION_SQLALCHEMY_TABLE = 'sessions'
-    # Keep the previous behaviour: the cookie lasts until the browser closes.
-    SESSION_PERMANENT = False
+    # Stay signed in for a while rather than until the browser closes: a
+    # home-screen app on a phone "closes" whenever it's swiped away, which
+    # meant signing in through Authentik again almost every time. The expiry
+    # slides forward on each visit, so only SESSION_LIFETIME_DAYS of not
+    # opening the app at all signs you out.
+    SESSION_PERMANENT = True
+    PERMANENT_SESSION_LIFETIME = timedelta(days=int(os.environ.get('SESSION_LIFETIME_DAYS', '90')))
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
 
     AUTHENTIK_ISSUER = os.environ.get('AUTHENTIK_ISSUER')
     AUTHENTIK_CLIENT_ID = os.environ.get('AUTHENTIK_CLIENT_ID')

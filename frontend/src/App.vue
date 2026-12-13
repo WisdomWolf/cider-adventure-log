@@ -129,6 +129,7 @@ import { BEVERAGE_TYPE_OPTIONS } from "./beverageTypes";
 import { decodeImportFragment } from "./bookmarklet";
 
 const PENDING_IMPORT_KEY = "cask-and-cup:pending-import";
+const LAST_TAB_KEY = "cask-and-cup:last-tab";
 
 // The "Add to Cask & Cup" bookmarklet/Shortcut opens the app with product data
 // in #import=…. Stash it before anything else (an SSO login redirect would
@@ -348,11 +349,36 @@ export default {
       if (this.selectedBeverage) params.set("beverage", this.selectedBeverage.id);
       const query = params.toString();
       const url = window.location.pathname + (query ? `?${query}` : "");
+      this.rememberTab();
       if (push) {
         window.history.pushState({}, "", url);
       } else {
         window.history.replaceState({}, "", url);
       }
+    },
+    rememberTab() {
+      try {
+        localStorage.setItem(LAST_TAB_KEY, JSON.stringify({ type: this.selectedType, view: this.view }));
+      } catch (e) {
+        /* storage unavailable: nothing to remember */
+      }
+    },
+    // Opening the app with no link (e.g. from the home screen) returns to the
+    // tab used last on this device, such as Coffee › My bags.
+    restoreLastTab() {
+      if (window.location.search) return;
+      let last;
+      try {
+        last = JSON.parse(localStorage.getItem(LAST_TAB_KEY) || "null");
+      } catch (e) {
+        return;
+      }
+      if (!last || !this.typeTabs.some((t) => t.value === last.type)) return;
+      const params = new URLSearchParams();
+      if (last.type) params.set("type", last.type);
+      if (last.type === "coffee" && last.view === "catalog") params.set("view", "catalog");
+      const query = params.toString();
+      if (query) window.history.replaceState({}, "", `${window.location.pathname}?${query}`);
     },
     async applyStateFromUrl() {
       const params = new URLSearchParams(window.location.search);
@@ -425,6 +451,7 @@ export default {
       if (this.currentUser) {
         // Restore list state (page/sort/etc.) before BeverageTable mounts, so it
         // doesn't briefly mount with an empty beverage list and clamp the page.
+        this.restoreLastTab();
         await this.applyStateFromUrl();
         this.takePendingImport();
       }
