@@ -4,6 +4,10 @@
 
 export const RELEASE_NOTES = [
   {
+    date: "2026-12-14",
+    items: ["Open bags are sorted by most recent cup, so the bag you're using is on top."],
+  },
+  {
     date: "2026-12-13",
     items: [
       "Release notes: tap the build date at the bottom of the page to see what's changed.",

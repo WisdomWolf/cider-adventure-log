@@ -366,8 +366,16 @@ export default {
       else this.expandedGroups.push(key);
     },
     sortedBags(bags, status) {
+      if (status === "open") {
+        // Most recently dosed first, so the bag in use is on top; open bags
+        // with no cups logged yet follow, oldest opened first.
+        return [...bags].sort(
+          (a, b) =>
+            (b.last_draw_at || "").localeCompare(a.last_draw_at || "") ||
+            (a.opened_at || "").localeCompare(b.opened_at || "")
+        );
+      }
       const key = {
-        open: (b) => b.opened_at,
         resting: (b) => b.ready_on || b.received_at,
         frozen: (b) => b.frozen_at,
         ordered: (b) => b.ordered_at,
