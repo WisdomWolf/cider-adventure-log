@@ -32,6 +32,19 @@
             </div>
             <div class="font-display text-subtitle-1 font-weight-bold" style="line-height: 1.25;">{{ bag.beverage?.name }}</div>
           </div>
+          <v-btn
+            v-if="reorderable"
+            class="drag-handle"
+            icon
+            size="small"
+            variant="text"
+            title="Drag to reorder"
+            aria-label="Reorder: drag, or use the up and down arrow keys"
+            @keydown.up.prevent="moveByKey($event, 'up')"
+            @keydown.down.prevent="moveByKey($event, 'down')"
+          >
+            <v-icon>mdi-drag</v-icon>
+          </v-btn>
           <v-menu location="bottom end">
             <template #activator="{ props }">
               <v-btn v-bind="props" icon size="small" variant="text" aria-label="More actions">
@@ -47,6 +60,11 @@
                 @click="$emit('undo', bag)"
               ></v-list-item>
               <v-divider v-if="bag.undo"></v-divider>
+              <template v-if="reorderable">
+                <v-list-item prepend-icon="mdi-arrow-collapse-up" title="Move to top" @click="$emit('move', bag, 'top')"></v-list-item>
+                <v-list-item prepend-icon="mdi-arrow-collapse-down" title="Move to bottom" @click="$emit('move', bag, 'bottom')"></v-list-item>
+                <v-divider></v-divider>
+              </template>
               <v-list-item
                 v-for="to in secondaryTransitions"
                 :key="to"
@@ -210,8 +228,10 @@ export default {
     groupCount: { type: Number, default: 1 },
     // { index, of } when this portion is shown on its own from an expanded group.
     portion: { type: Object, default: null },
+    // Shows the drag handle and "move" menu items.
+    reorderable: { type: Boolean, default: false },
   },
-  emits: ["toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  emits: ["move", "toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
     return { doseG: DEFAULT_DOSE_G, now: Date.now() };
   },
@@ -307,6 +327,13 @@ export default {
   methods: {
     transitionLabel,
     formatGrams,
+    async moveByKey(event, where) {
+      const handle = event.currentTarget;
+      this.$emit("move", this.bag, where);
+      // Moving the card in the page can drop focus; keep it for the next press.
+      await this.$nextTick();
+      handle.focus();
+    },
     statusLabel(status) {
       return BAG_STATUSES[status]?.label || status;
     },
@@ -318,6 +345,10 @@ export default {
 </script>
 
 <style scoped>
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
 .last-dose {
   white-space: nowrap;
   color: inherit;

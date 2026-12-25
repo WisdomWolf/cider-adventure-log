@@ -4,6 +4,13 @@
 
 export const RELEASE_NOTES = [
   {
+    date: "2026-12-25",
+    items: [
+      "Put your wishlist in your own order: drag a bag by its handle, or use Move to top / Move to bottom in its menu.",
+      "Going back from a coffee's details returns you to where you were in the list.",
+    ],
+  },
+  {
     date: "2026-12-14",
     items: ["Open bags are sorted by most recent cup, so the bag you're using is on top."],
   },

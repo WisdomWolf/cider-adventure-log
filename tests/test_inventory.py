@@ -445,3 +445,40 @@ def test_rating_on_bag_defaults_to_mine_and_can_show_everyone(client, other_clie
     assert other_client.get('/api/auth/me').get_json()['preferences'] == {'rating_scope': 'mine'}
     assert client.put('/api/auth/preferences', json={'rating_scope': 'nobody'}).status_code == 400
     assert client.put('/api/auth/preferences', json={'colour': 'red'}).status_code == 400
+
+
+def _wishlist_ranks(client):
+    return {b['id']: b['wishlist_rank'] for b in client.get('/api/bags?status=wishlist').get_json()}
+
+
+def test_wishlist_order_is_saved(client, coffee):
+    a, b, c = (make_bag(client, coffee)['id'] for _ in range(3))
+    assert _wishlist_ranks(client) == {a: None, b: None, c: None}
+
+    resp = client.put('/api/bags/wishlist-order', json={'bag_ids': [b, c, a]})
+    assert resp.status_code == 200 and resp.json['bag_ids'] == [b, c, a]
+    assert _wishlist_ranks(client) == {b: 0, c: 1, a: 2}
+
+    # A bag added later stays unranked; a ranked one left out goes last.
+    d = make_bag(client, coffee)['id']
+    resp = client.put('/api/bags/wishlist-order', json={'bag_ids': [a, b]})
+    assert resp.json['bag_ids'] == [a, b, c]
+    assert _wishlist_ranks(client) == {a: 0, b: 1, c: 2, d: None}
+
+
+def test_wishlist_order_skips_bags_no_longer_wished_for(client, coffee):
+    a, b = (make_bag(client, coffee)['id'] for _ in range(2))
+    client.post(f'/api/bags/{a}/transition', json={'to': 'ordered'})
+    resp = client.put('/api/bags/wishlist-order', json={'bag_ids': [a, b]})
+    assert resp.status_code == 200 and resp.json['bag_ids'] == [b]
+
+
+def test_wishlist_order_rejects_bad_input_and_other_users(client, other_client, coffee):
+    mine = make_bag(client, coffee)['id']
+    theirs = make_bag(other_client, coffee)['id']
+    url = '/api/bags/wishlist-order'
+    for body in ({}, {'bag_ids': 'x'}, {'bag_ids': ['1']}, {'bag_ids': [mine, mine]}):
+        assert client.put(url, json=body).status_code == 400
+    assert client.put(url, json={'bag_ids': [mine, theirs]}).status_code == 404
+    assert _wishlist_ranks(client) == {mine: None}
+    assert _wishlist_ranks(other_client) == {theirs: None}

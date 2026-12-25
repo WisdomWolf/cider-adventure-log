@@ -318,6 +318,9 @@ class Bag(db.Model):
     roast_date: Mapped[Optional[date]]
     rest_days: Mapped[Optional[int]]
     notes: Mapped[Optional[str]]
+    # Position in the owner's wishlist (lowest first); unset until they
+    # arrange it by hand. Unranked bags are listed first, newest first.
+    wishlist_rank: Mapped[Optional[int]]
     ordered_at: Mapped[Optional[date]]
     received_at: Mapped[Optional[date]]
     frozen_at: Mapped[Optional[date]]
@@ -446,6 +449,7 @@ class Bag(db.Model):
             "rest_days": self.rest_days,
             "ready_on": _iso(self.ready_on),
             "notes": self.notes,
+            "wishlist_rank": self.wishlist_rank,
             "ordered_at": _iso(self.ordered_at),
             "received_at": _iso(self.received_at),
             "frozen_at": _iso(self.frozen_at),

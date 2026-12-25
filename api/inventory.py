@@ -230,6 +230,35 @@ def update_bag(bag_id):
     return jsonify(bag.to_dict())
 
 
+@inventory_bp.route('/bags/wishlist-order', methods=['PUT'])
+@login_required
+def order_wishlist():
+    """Saves the wishlist's order: `bag_ids`, highest priority first. Bags that
+    have since left the wishlist are skipped, and ranked wishlist bags missing
+    from the list (e.g. from a stale page) keep their order after the rest."""
+    data = request.get_json(silent=True) or {}
+    bag_ids = data.get('bag_ids')
+    if not isinstance(bag_ids, list) or any(type(i) is not int for i in bag_ids):
+        return _error("bag_ids must be a list of bag ids.")
+    if len(set(bag_ids)) != len(bag_ids):
+        return _error("bag_ids can't contain duplicates.")
+    owned = {b.id: b for b in owned_bags().filter(Bag.id.in_(bag_ids))}
+    if len(owned) != len(bag_ids):
+        return _error("Bag not found", 404)
+
+    ordered = [owned[i] for i in bag_ids if owned[i].status == 'wishlist']
+    ordered += (
+        owned_bags()
+        .filter(Bag.status == 'wishlist', Bag.wishlist_rank.isnot(None), Bag.id.notin_(bag_ids))
+        .order_by(Bag.wishlist_rank, Bag.created_at.desc(), Bag.id.desc())
+        .all()
+    )
+    for rank, bag in enumerate(ordered):
+        bag.wishlist_rank = rank
+    db.session.commit()
+    return jsonify({"bag_ids": [b.id for b in ordered]})
+
+
 @inventory_bp.route('/bags/<int:bag_id>', methods=['DELETE'])
 @login_required
 def delete_bag(bag_id):

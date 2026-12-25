@@ -25,12 +25,14 @@
         <span class="font-mono text-caption text-medium-emphasis">{{ section.count }}</span>
         <v-icon size="small" class="text-medium-emphasis">{{ isCollapsed(section.status) ? "mdi-chevron-down" : "mdi-chevron-up" }}</v-icon>
       </div>
-      <v-row v-if="!isCollapsed(section.status)" dense>
+      <v-row v-if="!isCollapsed(section.status)" v-sortable="section.status === 'wishlist' ? dropWishlistBag : null" dense>
         <v-col v-for="{ bag, count, groupKey, portion } in section.cards" :key="bag.id" cols="12" md="6">
           <BagCard
             :bag="bag"
             :group-count="count"
             :portion="portion"
+            :reorderable="section.status === 'wishlist' && section.count > 1"
+            @move="moveWishlistBag"
             @toggle-group="toggleGroup(groupKey)"
             @undo="undo"
             :busy="busyBagId === bag.id"
@@ -198,6 +200,7 @@
 </template>
 
 <script>
+import Sortable from "sortablejs";
 import axios from "@/axios";
 import BagCard from "./BagCard.vue";
 import BagFormDialog from "./BagFormDialog.vue";
@@ -223,8 +226,38 @@ function loadCollapsedSections() {
   }
 }
 
+// Lets the element's children be dragged by their .drag-handle. The value is
+// called with (from, to) indexes on a drop; without one, nothing is draggable.
+const sortable = {
+  mounted(el, { value: onDrop }) {
+    if (!onDrop) return;
+    let next = null;
+    el.sortable = Sortable.create(el, {
+      handle: ".drag-handle",
+      animation: 150,
+      // Same drag behaviour on every device, rather than native drag and drop.
+      forceFallback: true,
+      fallbackTolerance: 3,
+      scrollSensitivity: 80,
+      ghostClass: "bag-drop-target",
+      onChoose: ({ item }) => {
+        next = item.nextSibling;
+      },
+      onEnd: ({ item, oldIndex, newIndex }) => {
+        // Put the element back: Vue moves it when the data changes.
+        el.insertBefore(item, next);
+        if (oldIndex !== newIndex) onDrop(oldIndex, newIndex);
+      },
+    });
+  },
+  beforeUnmount(el) {
+    el.sortable?.destroy();
+  },
+};
+
 export default {
   components: { BagCard, BagFormDialog, CupDialog },
+  directives: { sortable },
   props: {
     // { url, page } collected by the bookmarklet/Shortcut on a product page.
     pendingImport: { type: Object, default: null },
@@ -256,6 +289,9 @@ export default {
         const bags = this.sortedBags(this.bags.filter((b) => b.status === status), status);
         return { status, ...BAG_STATUSES[status], count: bags.length, cards: this.groupPortions(bags) };
       }).filter((section) => section.count);
+    },
+    wishlist() {
+      return this.sortedBags(this.bags.filter((b) => b.status === "wishlist"), "wishlist");
     },
     pastBags() {
       return this.bags
@@ -375,15 +411,46 @@ export default {
             (a.opened_at || "").localeCompare(b.opened_at || "")
         );
       }
+      if (status === "wishlist") {
+        // The user's own order; bags not placed yet come first, newest on top.
+        return [...bags].sort(
+          (a, b) =>
+            (a.wishlist_rank ?? -1) - (b.wishlist_rank ?? -1) ||
+            (b.created_at || "").localeCompare(a.created_at || "") ||
+            b.id - a.id
+        );
+      }
       const key = {
         resting: (b) => b.ready_on || b.received_at,
         frozen: (b) => b.frozen_at,
         ordered: (b) => b.ordered_at,
-        wishlist: (b) => b.created_at,
       }[status];
-      // Oldest first for in-hand bags (use those first); newest first for the wishlist.
-      const sorted = [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
-      return status === "wishlist" ? sorted.reverse() : sorted;
+      // Oldest first, to use those first.
+      return [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
+    },
+    moveWishlistBag(bag, where) {
+      const from = this.wishlist.findIndex((b) => b.id === bag.id);
+      const last = this.wishlist.length - 1;
+      const to = { top: 0, up: from - 1, down: from + 1, bottom: last }[where];
+      if (from >= 0 && to >= 0 && to <= last && to !== from) this.dropWishlistBag(from, to);
+    },
+    dropWishlistBag(from, to) {
+      const ids = this.wishlist.map((b) => b.id);
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      for (const bag of this.bags) {
+        const rank = ids.indexOf(bag.id);
+        if (rank >= 0) bag.wishlist_rank = rank;
+      }
+      // One save at a time, so quick moves can't be stored out of order.
+      this.orderSave = (this.orderSave || Promise.resolve()).then(() => this.saveWishlistOrder(ids));
+    },
+    async saveWishlistOrder(ids) {
+      try {
+        await axios.put("/api/bags/wishlist-order", { bag_ids: ids });
+      } catch (error) {
+        await this.refresh();
+        this.notify(`Couldn't save the wishlist order: ${error.response?.data?.message || error.message}`, { error: true });
+      }
     },
     async refresh() {
       this.loading = true;
@@ -547,6 +614,9 @@ export default {
 </script>
 
 <style scoped>
+.bag-drop-target {
+  opacity: 0.4;
+}
 .section-heading {
   cursor: pointer;
   user-select: none;

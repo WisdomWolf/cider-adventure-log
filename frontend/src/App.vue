@@ -52,7 +52,9 @@
       </v-container>
       <LoginView v-else-if="!currentUser" @logged-in="handleLoggedIn" />
       <v-container v-else>
-        <div v-if="!selectedBeverage">
+        <!-- Hidden rather than removed while a beverage is open, so going back
+             finds the list as it was (scroll position, expanded sections). -->
+        <div v-show="!selectedBeverage">
           <v-tabs :model-value="selectedType" color="primary" class="mb-4" @update:model-value="onTabChange">
             <v-tab v-for="tab in typeTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</v-tab>
           </v-tabs>
@@ -197,6 +199,8 @@ export default {
       beverageBrands: [],
       beverageNames: [],
       selectedBeverage: null,
+      // How far down the list was when a beverage was opened from it.
+      listScrollY: 0,
       authChecked: false,
       currentUser: null,
       showSettings: false,
@@ -235,6 +239,20 @@ export default {
     currentUser(user) {
       if (user?.is_admin) this.loadFeedbackSummary();
       else this.feedbackNew = 0;
+    },
+    // Runs before the page re-renders, while the list is still showing.
+    async selectedBeverage(now, before) {
+      if (now && !before) {
+        this.listScrollY = window.scrollY;
+        await this.$nextTick();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      } else if (!now && before) {
+        // A review or edit may have changed what the bags show.
+        this.$refs.inventory?.refresh();
+        await this.$nextTick();
+        window.scrollTo({ top: this.listScrollY, behavior: "instant" });
+        window.history.scrollRestoration = "auto";
+      }
     },
     showInbox(open) {
       if (!open) this.loadFeedbackSummary();
@@ -349,6 +367,9 @@ export default {
     },
     async viewBeverage(beverageId) {
       await this.fetchBeverageDetails(beverageId);
+      // The list's position is restored by the selectedBeverage watcher; the
+      // browser's own attempt would run against the wrong page height.
+      window.history.scrollRestoration = "manual";
       this.syncUrl(true);
     },
     goBack() {
@@ -424,13 +445,14 @@ export default {
         this.sortBy = [];
       }
 
+      const beverageId = params.get("beverage");
+      // Going back: show the list right away and refresh it in place.
+      if (!beverageId) this.selectedBeverage = null;
+
       await this.fetchBeverages();
 
-      const beverageId = params.get("beverage");
       if (beverageId) {
         await this.fetchBeverageDetails(Number(beverageId));
-      } else {
-        this.selectedBeverage = null;
       }
     },
     async addBeverage(formData) {
