@@ -1,19 +1,19 @@
 <template>
-  <v-card variant="elevated" elevation="2" class="pa-3">
+  <v-card variant="elevated" elevation="2" class="py-3 pr-3" :class="reorderable ? 'pl-9' : 'pl-3'">
+    <v-btn
+      v-if="reorderable"
+      class="drag-handle"
+      icon
+      size="small"
+      variant="text"
+      title="Drag to reorder"
+      aria-label="Reorder: drag, or use the up and down arrow keys"
+      @keydown.up.prevent="moveByKey($event, 'up')"
+      @keydown.down.prevent="moveByKey($event, 'down')"
+    >
+      <v-icon>mdi-drag</v-icon>
+    </v-btn>
     <div class="d-flex ga-3">
-      <v-btn
-        v-if="reorderable"
-        class="drag-handle flex-shrink-0 align-self-center"
-        icon
-        size="small"
-        variant="text"
-        title="Drag to reorder"
-        aria-label="Reorder: drag, or use the up and down arrow keys"
-        @keydown.up.prevent="moveByKey($event, 'up')"
-        @keydown.down.prevent="moveByKey($event, 'down')"
-      >
-        <v-icon>mdi-drag</v-icon>
-      </v-btn>
       <div class="bag-thumb flex-shrink-0 clickable-row" @click="$emit('view-beverage', bag.beverage_id)">
         <v-img
           v-if="bag.beverage?.has_image"
@@ -348,11 +348,13 @@ export default {
 .drag-handle {
   cursor: grab;
   touch-action: none;
-  /* Narrower than a regular icon button, and tucked into the card's padding,
-     so the card's text keeps its room. Full height for an easy grab. */
+  /* Centered on the full height of the card, in the space its wider left
+     padding leaves. Tall and slim for an easy grab. */
+  position: absolute;
+  left: 4px;
+  top: calc(50% - 32px);
   width: 28px;
   height: 64px;
-  margin: 0 -8px;
   border-radius: 4px;
 }
 .last-dose {
