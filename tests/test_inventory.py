@@ -447,6 +447,20 @@ def test_rating_on_bag_defaults_to_mine_and_can_show_everyone(client, other_clie
     assert client.put('/api/auth/preferences', json={'colour': 'red'}).status_code == 400
 
 
+def test_changing_a_dose_time_reorders_the_history(client, coffee):
+    bag = make_bag(client, coffee, status='open', weight_g=340)
+    url = f"/api/bags/{bag['id']}"
+    first = client.post(f'{url}/draws', json={'at': '2026-12-25T10:05'}).json['draw']['id']
+    second = client.post(f'{url}/draws', json={'at': '2026-12-25T21:22'}).json['draw']['id']
+
+    resp = client.put(f'/api/draws/{second}', json={'at': '2026-12-24T08:00'})
+    assert resp.status_code == 200
+    assert resp.json['draw']['at'] == '2026-12-24T08:00:00' and resp.json['draw']['grams'] == 16
+    assert resp.json['bag']['last_draw_at'] == '2026-12-25T10:05:00'
+    assert [d['id'] for d in client.get(url).get_json()['draws']] == [second, first]
+    assert client.put(f'/api/draws/{second}', json={'at': 'nope'}).status_code == 400
+
+
 def _wishlist_ranks(client):
     return {b['id']: b['wishlist_rank'] for b in client.get('/api/bags?status=wishlist').get_json()}
 

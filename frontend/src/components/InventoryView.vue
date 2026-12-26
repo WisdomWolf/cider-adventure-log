@@ -100,19 +100,20 @@
       @saved="onCupSaved"
     />
 
-    <!-- Custom dose -->
+    <!-- Custom dose, or changing one already logged -->
     <v-dialog v-model="dose.open" max-width="400px">
       <v-card v-if="dose.bag">
-        <v-card-title class="font-display text-h6 font-weight-bold">Log a dose</v-card-title>
+        <v-card-title class="font-display text-h6 font-weight-bold">{{ dose.draw ? "Edit dose" : "Log a dose" }}</v-card-title>
         <v-card-subtitle>{{ bagTitle(dose.bag) }}</v-card-subtitle>
         <v-card-text>
           <v-text-field v-model="dose.grams" label="Grams" type="number" min="0" step="0.1" autofocus></v-text-field>
           <v-text-field v-model="dose.at" label="When" type="datetime-local"></v-text-field>
+          <div v-if="dose.draw?.rating_id" class="text-caption text-medium-emphasis">The review of this cup keeps its own date.</div>
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
           <v-btn variant="text" @click="dose.open = false">Cancel</v-btn>
-          <v-btn color="primary" variant="flat" :disabled="!(Number(dose.grams) > 0)" @click="submitDose">Log</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!(Number(dose.grams) > 0) || !dose.at" :loading="dose.saving" @click="submitDose">{{ dose.draw ? "Save" : "Log" }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -158,13 +159,14 @@
         <v-card-subtitle>{{ bagTitle(history.bag) }}</v-card-subtitle>
         <v-card-text>
           <v-list density="compact">
-            <v-list-item v-for="draw in [...(history.bag.draws || [])].reverse()" :key="draw.id">
+            <v-list-item v-for="draw in [...(history.bag.draws || [])].reverse()" :key="draw.id" @click="openEditDose(draw)">
               <v-list-item-title class="font-mono">{{ formatGrams(draw.grams) }}</v-list-item-title>
-              <v-list-item-subtitle>
+              <v-list-item-subtitle class="dose-details">
                 {{ formatDateTime(draw.at) }} · {{ draw.user }}<template v-if="draw.rating_id"> · reviewed</template>
               </v-list-item-subtitle>
               <template #append>
-                <v-btn icon size="x-small" variant="text" color="error" aria-label="Delete dose" @click="deleteDraw(draw)">
+                <v-icon size="small" class="text-medium-emphasis mr-2" role="img" aria-label="Edit dose">mdi-pencil</v-icon>
+                <v-btn icon size="x-small" variant="text" color="error" aria-label="Delete dose" @click.stop="deleteDraw(draw)" @keydown.enter.stop @keydown.space.stop>
                   <v-icon>mdi-trash-can</v-icon>
                 </v-btn>
               </template>
@@ -275,7 +277,8 @@ export default {
       collapsedSections: loadCollapsedSections(),
       form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
-      dose: { open: false, bag: null, grams: DEFAULT_DOSE_G, at: "" },
+      // `draw` is the logged dose being changed, or null for a new one.
+      dose: { open: false, bag: null, draw: null, grams: DEFAULT_DOSE_G, at: "", saving: false },
       split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
       history: { open: false, bag: null },
       remove: { open: false, bag: null },
@@ -544,11 +547,42 @@ export default {
       this.logDraw(bag, DEFAULT_DOSE_G, nowLocalDatetime());
     },
     openDose(bag) {
-      this.dose = { open: true, bag, grams: DEFAULT_DOSE_G, at: nowLocalDatetime() };
+      this.dose = { open: true, bag, draw: null, grams: DEFAULT_DOSE_G, at: nowLocalDatetime(), saving: false };
+    },
+    openEditDose(draw) {
+      // Opens over the dose history, which shows the result afterwards.
+      this.dose = { open: true, bag: this.history.bag, draw, grams: draw.grams, at: draw.at.slice(0, 16), saving: false };
     },
     async submitDose() {
+      if (this.dose.draw) {
+        await this.saveDose();
+        return;
+      }
       this.dose.open = false;
       await this.logDraw(this.dose.bag, Number(this.dose.grams), this.dose.at);
+    },
+    async saveDose() {
+      const { draw, grams, at } = this.dose;
+      const changes = {};
+      if (Number(grams) !== draw.grams) changes.grams = Number(grams);
+      // The field has no seconds; don't drop them from a time left as it was.
+      if (at !== draw.at.slice(0, 16)) changes.at = at;
+      if (!Object.keys(changes).length) {
+        this.dose.open = false;
+        return;
+      }
+      this.dose.saving = true;
+      try {
+        const { data } = await axios.put(`/api/draws/${draw.id}`, changes);
+        this.replaceBag(data.bag);
+        this.dose.open = false;
+        await this.openHistory(data.bag);
+        this.notify("Dose updated");
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      } finally {
+        this.dose.saving = false;
+      }
     },
     async deleteDraw(draw, { quiet = false } = {}) {
       try {
@@ -614,6 +648,11 @@ export default {
 </script>
 
 <style scoped>
+/* Wrap rather than cut off "reviewed" on a phone. */
+.dose-details {
+  -webkit-line-clamp: unset;
+  display: block;
+}
 .bag-drop-target {
   opacity: 0.4;
 }

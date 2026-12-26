@@ -7,6 +7,7 @@ export const RELEASE_NOTES = [
     date: "2026-12-25",
     items: [
       "Put your wishlist in your own order: drag a bag by the handle on its left, or use Move to top / Move to bottom in its menu.",
+      "Tap a dose in a bag's dose history to change its time or amount.",
       "Going back from a coffee's details returns you to where you were in the list.",
     ],
   },
