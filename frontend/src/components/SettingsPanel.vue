@@ -21,6 +21,8 @@
           </v-card>
         </template>
 
+        <SharingSettings class="mb-6" />
+
         <p class="text-overline text-medium-emphasis mb-2">Appearance</p>
         <div class="d-flex flex-column ga-2">
           <v-card
@@ -40,8 +42,8 @@
           </v-card>
         </div>
 
-        <p class="text-overline text-medium-emphasis mt-6 mb-1">Ratings on bag cards</p>
-        <p class="text-body-2 mb-2">Whose ratings the stars on your coffee bags average.</p>
+        <p class="text-overline text-medium-emphasis mt-6 mb-1">Ratings in your inventory</p>
+        <p class="text-body-2 mb-2">Whose ratings the stars on your bags, ciders and bottles average.</p>
         <v-btn-toggle
           :model-value="ratingScope"
           mandatory
@@ -58,7 +60,7 @@
 
         <p class="text-overline text-medium-emphasis mt-6 mb-1">Shop discounts</p>
         <p class="text-body-2 mb-2">
-          Your own discounts: taken off the list price of your wishlist bags from that shop while switched on, and saved with each bag when you
+          Your own discounts: taken off the list price of wishlist items from that shop while switched on, and saved with each one when you
           order it, so switching it off later doesn't change what you paid.
         </p>
         <div v-for="d in discounts" :key="d.id" class="d-flex align-center ga-2 mb-1">
@@ -226,6 +228,7 @@
 <script>
 import { THEME_FAMILIES, themeNameFor, familyFromThemeName, isDarkThemeName, setStoredTheme } from "../theme";
 import axios from "@/axios";
+import SharingSettings from "./SharingSettings.vue";
 import { bookmarkletCode, shortcutScript } from "../bookmarklet";
 
 const BRAND_SUFFIXES = /\b(coffee|roasters?|roastery|roasting|roastworks|company|co)\b/g;
@@ -240,6 +243,7 @@ function brandKey(name) {
 }
 
 export default {
+  components: { SharingSettings },
   props: {
     modelValue: {
       type: Boolean,

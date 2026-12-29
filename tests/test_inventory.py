@@ -43,16 +43,6 @@ def test_create_directly_open_stamps_received_and_opened(client, coffee):
     assert bag['opened_at'] == '2026-12-08'
 
 
-def test_only_coffee_has_inventory(client, app):
-    from api.extensions import db
-    from api.models import CiderDetails
-    cider = CiderDetails(brand='A', name='B')
-    db.session.add(cider)
-    db.session.commit()
-    resp = client.post('/api/bags', json={'beverage_id': cider.id})
-    assert resp.status_code == 400
-
-
 def test_draws_track_remaining_grams_with_16g_default(client, coffee):
     bag = make_bag(client, coffee, status='open', weight_g=340)
     resp = client.post(f"/api/bags/{bag['id']}/draws", json={})
@@ -136,7 +126,7 @@ def test_review_attaches_to_existing_draw(client, coffee):
 
     bag_after = client.get(f"/api/bags/{bag['id']}").json
     assert bag_after['remaining_g'] == 323  # no double count
-    assert bag_after['draws'][0]['rating_id'] is not None
+    assert bag_after['draws'][0]['reviewed_by_me'] is True
 
     # The same dose can't be reviewed twice.
     resp = client.post(f'/api/beverages/{coffee}/ratings', json={'score': 3, 'draw_id': draw['id']})
@@ -360,20 +350,6 @@ def test_bag_shows_coffee_average_rating(client, coffee):
     bag = client.get(f"/api/bags/{bag['id']}").get_json()
     assert bag['beverage']['average_rating'] == 4.5
     assert bag['beverage']['rating_count'] == 2
-
-
-@pytest.fixture
-def other_client(app):
-    """A second household member, signed in on their own client."""
-    from api.extensions import db
-    from api.models import User
-    user = User(email='other@example.com', display_name='Other')
-    user.set_password('pw')
-    db.session.add(user)
-    db.session.commit()
-    other = app.test_client()
-    assert other.post('/api/auth/login', json={'email': 'other@example.com', 'password': 'pw'}).status_code == 200
-    return other
 
 
 def test_bags_are_per_user(client, other_client, coffee):

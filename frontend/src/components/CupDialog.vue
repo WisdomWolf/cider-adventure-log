@@ -27,8 +27,8 @@
             <template v-if="selectedBag.remaining_g !== null"> · {{ formatGrams(selectedBag.remaining_g) }} left</template>
           </div>
 
-          <v-radio-group v-if="pendingDraw" v-model="doseMode" density="compact" class="mb-1" hide-details>
-            <v-radio value="existing" :label="`The ${formatGrams(pendingDraw.grams)} dose you logged at ${formatTime(pendingDraw.at)}`"></v-radio>
+          <v-radio-group v-if="pendingDraws.length" v-model="doseMode" density="compact" class="mb-1" hide-details>
+            <v-radio v-for="draw in pendingDraws" :key="draw.id" :value="draw.id" :label="drawLabel(draw)"></v-radio>
             <v-radio value="new" label="A new dose"></v-radio>
             <v-radio value="none" label="Don't take it from the bag"></v-radio>
           </v-radio-group>
@@ -130,7 +130,8 @@ export default {
       OUTSIDE,
       source: null,
       bagDetail: null,
-      doseMode: "existing",
+      // The id of a dose already logged, "new", or "none".
+      doseMode: "new",
       countsAgainstBag: true,
       grams: DEFAULT_DOSE_G,
       outsideBeverageId: null,
@@ -166,16 +167,17 @@ export default {
     selectedBag() {
       return this.candidateBags.find((b) => b.id === this.source) || null;
     },
-    // A dose logged today (e.g. with the 16g button) that has no review yet.
-    pendingDraw() {
-      if (!this.bagDetail || this.bagDetail.id !== this.source) return null;
+    // Doses logged today (e.g. with the 16g button) that this user hasn't
+    // reviewed, newest first. With a shared bag, whoever made the cup, anyone
+    // who tasted it can review it.
+    pendingDraws() {
+      if (!this.bagDetail || this.bagDetail.id !== this.source) return [];
       const today = todayLocalDate();
-      const draws = (this.bagDetail.draws || []).filter((d) => !d.rating_id && d.at.slice(0, 10) === today);
-      return draws.length ? draws[draws.length - 1] : null;
+      return (this.bagDetail.draws || []).filter((d) => !d.reviewed_by_me && d.at.slice(0, 10) === today).reverse();
     },
     createsDraw() {
       if (!this.selectedBag) return false;
-      return this.pendingDraw ? this.doseMode === "new" : this.countsAgainstBag;
+      return this.pendingDraws.length ? this.doseMode === "new" : this.countsAgainstBag;
     },
     daysOffRoast() {
       if (!this.selectedBag?.roast_date) return null;
@@ -212,6 +214,13 @@ export default {
     formatTime(iso) {
       return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
     },
+    drawLabel(draw) {
+      return `The ${formatGrams(draw.grams)} dose ${draw.is_mine ? "you" : draw.user} logged at ${this.formatTime(draw.at)}`;
+    },
+    // Most likely the user's own latest dose, else one nobody has reviewed.
+    likelyDraw() {
+      return this.pendingDraws.find((d) => d.is_mine) || this.pendingDraws.find((d) => !d.reviewed_by.length);
+    },
     bagLabel(bag) {
       const parts = [bag.status === "open" ? "Open" : bag.status === "resting" ? "Resting" : "Frozen"];
       if (bag.parent_bag_id) parts.push("portion");
@@ -229,7 +238,7 @@ export default {
       this.finishBag = false;
       this.grams = DEFAULT_DOSE_G;
       this.countsAgainstBag = true;
-      this.doseMode = "existing";
+      this.doseMode = "new";
       this.createdAt = nowLocalDatetime();
       this.attributes = {};
       this.bagDetail = null;
@@ -261,7 +270,7 @@ export default {
         const { data } = await axios.get(`/api/bags/${bagId}`);
         if (this.source === bagId) {
           this.bagDetail = data;
-          this.doseMode = "existing";
+          this.doseMode = this.likelyDraw()?.id ?? "new";
         }
       } catch (error) {
         console.error("Error loading bag:", error);
@@ -284,8 +293,8 @@ export default {
         attributes,
       };
       if (this.selectedBag) {
-        if (this.pendingDraw && this.doseMode === "existing") {
-          payload.draw_id = this.pendingDraw.id;
+        if (this.pendingDraws.some((d) => d.id === this.doseMode)) {
+          payload.draw_id = this.doseMode;
         } else if (this.createsDraw) {
           payload.bag_id = this.selectedBag.id;
           payload.draw_grams = Number(this.grams);

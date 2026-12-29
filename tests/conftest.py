@@ -54,6 +54,20 @@ def client(app):
 
 
 @pytest.fixture
+def other_client(app):
+    """A second household member, signed in on their own client."""
+    from api.extensions import db
+    from api.models import User
+    user = User(email='other@example.com', display_name='Other')
+    user.set_password('pw')
+    db.session.add(user)
+    db.session.commit()
+    other = app.test_client()
+    assert other.post('/api/auth/login', json={'email': 'other@example.com', 'password': 'pw'}).status_code == 200
+    return other
+
+
+@pytest.fixture
 def coffee(app):
     beverage = CoffeeDetails(brand='Methodical', name='Repose Decaf', origin='Colombia')
     db.session.add(beverage)

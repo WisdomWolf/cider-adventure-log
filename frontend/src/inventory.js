@@ -1,5 +1,6 @@
-// Bag lifecycle metadata shared by the inventory views. Status order here is
-// the order sections appear on the Inventory page.
+// Inventory metadata shared by the inventory views. Every entry is a "bag" in
+// the code and API, whatever it holds: a bag of coffee, some cans or bottles
+// of a cider, or a bottle of whiskey.
 
 export const DEFAULT_DOSE_G = 16;
 
@@ -7,6 +8,7 @@ export const BAG_STATUSES = {
   open: { label: "Open", icon: "mdi-coffee", empty: "No open bags." },
   resting: { label: "Resting", icon: "mdi-timer-sand", empty: "Nothing resting." },
   frozen: { label: "Frozen", icon: "mdi-snowflake", empty: "Nothing in the freezer." },
+  stocked: { label: "In stock", icon: "mdi-package-variant-closed", empty: "Nothing in stock." },
   ordered: { label: "On order", icon: "mdi-truck-delivery-outline", empty: "Nothing on order." },
   wishlist: { label: "Wishlist", icon: "mdi-star-outline", empty: "Wishlist is empty." },
   finished: { label: "Finished", icon: "mdi-check-circle-outline", empty: "No finished bags yet." },
@@ -18,22 +20,147 @@ export const BAG_STATUS_OPTIONS = Object.entries(BAG_STATUSES).map(([value, { la
   title: label,
 }));
 
-// Must mirror BAG_TRANSITIONS in api/models.py.
-export const BAG_TRANSITIONS = {
-  wishlist: ["ordered", "resting", "frozen", "open", "cancelled"],
-  ordered: ["resting", "frozen", "open", "cancelled", "wishlist"],
-  resting: ["frozen", "open", "finished"],
-  frozen: ["resting", "open", "finished"],
-  open: ["frozen", "finished"],
-  finished: ["open"],
-  cancelled: ["wishlist"],
+// How each beverage type's inventory works and what things are called.
+export const INVENTORY_TYPES = {
+  coffee: {
+    icon: "mdi-coffee-outline",
+    mine: "My bags",
+    all: "All coffees",
+    beverage: "coffee",
+    maker: "Roaster",
+    add: "Add bag",
+    addTitle: "Add a Bag",
+    editTitle: "Edit Bag",
+    deleteTitle: "Delete bag?",
+    heading: "Bags",
+    empty: "No bags yet. Add one to your wishlist or log a bag you already have.",
+    // Sections, in the order they appear.
+    activeStatuses: ["open", "resting", "frozen", "ordered", "wishlist"],
+    // Must mirror BAG_TRANSITIONS in api/models.py.
+    transitions: {
+      wishlist: ["ordered", "resting", "frozen", "open", "cancelled"],
+      ordered: ["resting", "frozen", "open", "cancelled", "wishlist"],
+      resting: ["frozen", "open", "finished"],
+      frozen: ["resting", "open", "finished"],
+      open: ["frozen", "finished"],
+      finished: ["open"],
+      cancelled: ["wishlist"],
+    },
+    // The one-tap "next step" for each status; others live in the menu.
+    primary: {
+      wishlist: "ordered",
+      ordered: "resting",
+      resting: "open",
+      frozen: "open",
+      finished: "open",
+      cancelled: "wishlist",
+    },
+    dates: ["ordered_at", "received_at", "frozen_at", "thawed_at", "opened_at", "finished_at"],
+    statuses: {},
+  },
+  cider: {
+    icon: "mdi-glass-mug-variant",
+    mine: "My cider",
+    all: "All ciders",
+    beverage: "cider",
+    maker: "Cidery",
+    add: "Add cider",
+    addTitle: "Add Cider",
+    editTitle: "Edit Cider Stock",
+    deleteTitle: "Delete from your stock?",
+    heading: "In stock & wishlist",
+    empty: "No cider yet. Add one to your wishlist or log what you already have.",
+    activeStatuses: ["stocked", "ordered", "wishlist"],
+    transitions: {
+      wishlist: ["ordered", "stocked", "cancelled"],
+      ordered: ["stocked", "cancelled", "wishlist"],
+      stocked: ["finished"],
+      finished: ["stocked"],
+      cancelled: ["wishlist"],
+    },
+    // In stock, the main action is "Drink one" instead.
+    primary: { wishlist: "ordered", ordered: "stocked", finished: "stocked", cancelled: "wishlist" },
+    dates: ["ordered_at", "received_at", "finished_at"],
+    sizes: [355, 473, 500, 750],
+    statuses: { stocked: { icon: "mdi-glass-mug-variant" } },
+  },
+  whiskey: {
+    icon: "mdi-bottle-wine-outline",
+    mine: "My bottles",
+    all: "All whiskeys",
+    beverage: "whiskey",
+    maker: "Distillery",
+    add: "Add bottle",
+    addTitle: "Add a Bottle",
+    editTitle: "Edit Bottle",
+    deleteTitle: "Delete bottle?",
+    heading: "Bottles",
+    empty: "No bottles yet. Add one to your wishlist or log a bottle you already have.",
+    activeStatuses: ["open", "stocked", "ordered", "wishlist"],
+    transitions: {
+      wishlist: ["ordered", "stocked", "open", "cancelled"],
+      ordered: ["stocked", "open", "cancelled", "wishlist"],
+      stocked: ["open", "finished"],
+      open: ["finished"],
+      finished: ["open"],
+      cancelled: ["wishlist"],
+    },
+    // Once open, the main action is setting the level instead.
+    primary: { wishlist: "ordered", ordered: "stocked", stocked: "open", finished: "open", cancelled: "wishlist" },
+    dates: ["ordered_at", "received_at", "opened_at", "finished_at"],
+    sizes: [375, 700, 750, 1000],
+    statuses: {
+      open: { icon: "mdi-glass-tulip" },
+      stocked: { label: "Unopened", icon: "mdi-bottle-wine-outline" },
+    },
+  },
 };
+
+// Label and icon for a status, in this beverage type's terms.
+export function statusInfo(status, type = "coffee") {
+  return { ...BAG_STATUSES[status], ...INVENTORY_TYPES[type]?.statuses[status] };
+}
+
+// Rough whiskey fill levels, as offered on an open bottle.
+export const FILL_LEVELS = [
+  { pct: 100, label: "Full" },
+  { pct: 75, label: "¾ full" },
+  { pct: 50, label: "Half full" },
+  { pct: 25, label: "¼ full" },
+];
+
+export function fillLabel(pct) {
+  return FILL_LEVELS.reduce((best, l) => (Math.abs(l.pct - pct) < Math.abs(best.pct - pct) ? l : best)).label;
+}
+
+// Can and bottle sizes the way they're usually written.
+export function formatSize(ml) {
+  if (!ml) return "";
+  const named = { 355: "12 oz", 473: "16 oz", 1000: "1 L" };
+  return named[ml] || `${Math.round(ml)} ml`;
+}
+
+// "4 × 16 oz", "750 ml", "4 ×" with whatever is known.
+export function packLabel(bag) {
+  const size = formatSize(bag.size_ml);
+  if (bag.quantity > 1) return size ? `${bag.quantity} × ${size}` : `${bag.quantity} of them`;
+  return size;
+}
+
+// "Genure", "Genure and Ben", "Genure, Ben and Sam".
+export function nameList(people) {
+  const names = people.map((p) => p.name);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] || "";
+}
 
 // Wording for a transition button, given where the bag is now.
 export function transitionLabel(from, to) {
   if (from === "frozen" && to === "open") return "Thaw & open";
   if (from === "frozen" && to === "resting") return "Thaw to rest";
   if (from === "finished" && to === "open") return "Reopen";
+  if (from === "finished" && to === "stocked") return "Back in stock";
+  if (from === "stocked" && to === "stocked") return "Drink";
+  if (to === "stocked") return "Received";
   if (from === "cancelled" && to === "wishlist") return "Back to wishlist";
   if (to === "resting") return from === "wishlist" || from === "ordered" ? "Received" : "Rest";
   if (to === "frozen") return "Freeze";
@@ -44,16 +171,6 @@ export function transitionLabel(from, to) {
   if (to === "wishlist") return "Back to wishlist";
   return to;
 }
-
-// The one-tap "next step" for each status; other transitions live in the menu.
-export const PRIMARY_TRANSITION = {
-  wishlist: "ordered",
-  ordered: "resting",
-  resting: "open",
-  frozen: "open",
-  finished: "open",
-  cancelled: "wishlist",
-};
 
 const pad = (n) => String(n).padStart(2, "0");
 

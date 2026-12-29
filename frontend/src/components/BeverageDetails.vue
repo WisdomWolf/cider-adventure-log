@@ -73,11 +73,11 @@
           </template>
         </v-text-field>
 
-      <template v-if="beverage.type === 'coffee'">
+      <template v-if="inventory">
         <div class="d-flex align-center mt-4 mb-2">
-          <p class="font-display text-h6 font-weight-bold">Bags</p>
+          <p class="font-display text-h6 font-weight-bold">{{ inventory.heading }}</p>
           <v-spacer></v-spacer>
-          <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="showBagDialog = true">Add bag</v-btn>
+          <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="showBagDialog = true">{{ inventory.add }}</v-btn>
         </div>
         <div v-if="!(beverage.bags || []).length" class="text-body-2 text-medium-emphasis mb-2">
           Not in your inventory yet.
@@ -85,11 +85,12 @@
         <v-list v-else density="compact" class="rounded-lg mb-2" bg-color="surface">
           <v-list-item v-for="bag in beverage.bags" :key="bag.id" :prepend-icon="bagStatusIcon(bag.status)">
             <v-list-item-title>
-              {{ bagStatusLabel(bag.status) }}<template v-if="bag.parent_bag_id"> · portion</template><template v-if="bag.vendor"> · {{ bag.vendor }}</template>
+              {{ bagStatusLabel(bag.status) }}<template v-if="bag.parent_bag_id"> · portion</template><template v-if="bag.vendor"> · {{ bag.vendor }}</template><template v-if="!bag.is_mine"> · from {{ bag.owner?.name }}</template>
             </v-list-item-title>
             <v-list-item-subtitle class="font-mono">
               <template v-if="bag.roast_date">Roasted {{ formatShortDate(bag.roast_date) }}</template>
               <template v-if="bag.remaining_g !== null && ['resting', 'frozen', 'open'].includes(bag.status)"> · {{ formatGrams(bag.remaining_g) }} left</template>
+              <template v-if="stockLine(bag)">{{ stockLine(bag) }}</template>
               <template v-if="bag.price"> · ${{ bag.price.toFixed(2) }}</template>
             </v-list-item-subtitle>
           </v-list-item>
@@ -268,7 +269,9 @@
     />
 
     <BagFormDialog
+      v-if="inventory"
       v-model="showBagDialog"
+      :type="beverage.type"
       :preset-beverage="beverage"
       @saved="$emit('refresh-beverage')"
     />
@@ -284,7 +287,7 @@
   import BagFormDialog from "./BagFormDialog.vue";
   import CupDialog from "./CupDialog.vue";
   import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
-  import { BAG_STATUSES, daysSince, formatGrams, formatShortDate } from "../inventory";
+  import { INVENTORY_TYPES, daysSince, fillLabel, formatGrams, formatShortDate, packLabel, statusInfo } from "../inventory";
 
   export default {
     components: {
@@ -331,6 +334,9 @@
       };
     },
     computed: {
+      inventory() {
+        return INVENTORY_TYPES[this.beverage.type];
+      },
       detailFields() {
         return BEVERAGE_TYPES[this.beverage.type]?.detailFields || [];
       },
@@ -350,10 +356,17 @@
       formatGrams,
       formatShortDate,
       bagStatusLabel(status) {
-        return BAG_STATUSES[status]?.label || status;
+        return statusInfo(status, this.beverage.type).label || status;
       },
       bagStatusIcon(status) {
-        return BAG_STATUSES[status]?.icon;
+        return statusInfo(status, this.beverage.type).icon;
+      },
+      // "4 × 16 oz · 3 left" for cider, "750 ml · half full" for whiskey.
+      stockLine(bag) {
+        const parts = [packLabel(bag)];
+        if (this.beverage.type === "cider" && bag.status === "stocked") parts.push(`${bag.quantity_left} left`);
+        if (this.beverage.type === "whiskey" && bag.status === "open") parts.push(fillLabel(bag.fill_pct ?? 100).toLowerCase());
+        return parts.filter(Boolean).join(" · ");
       },
       hasValue(value) {
         return value !== null && value !== undefined && value !== "";

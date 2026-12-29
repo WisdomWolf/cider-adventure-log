@@ -2,32 +2,32 @@
   <v-dialog :model-value="modelValue" max-width="560px" persistent scrollable @update:model-value="$emit('update:modelValue', $event)">
     <v-card>
       <v-card-title class="d-flex align-center justify-space-between font-display text-h6 font-weight-bold">
-        <span>{{ isEdit ? "Edit Bag" : "Add a Bag" }}</span>
+        <span>{{ isEdit ? config.editTitle : config.addTitle }}</span>
         <v-btn icon size="small" variant="text" aria-label="Close" @click="close">
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </v-card-title>
       <v-card-text>
-        <!-- Coffee: fixed when editing, pick existing or create new when adding -->
+        <!-- The beverage: fixed when editing, pick existing or create new when adding -->
         <template v-if="isEdit || presetBeverage">
           <div class="mb-4">
-            <div class="text-caption text-medium-emphasis">Coffee</div>
+            <div class="text-caption text-medium-emphasis">{{ typeLabel(type) }}</div>
             <div class="font-weight-bold">{{ beverageTitle(isEdit ? bag.beverage : presetBeverage) }}</div>
           </div>
         </template>
         <template v-else>
-          <v-btn-toggle v-model="coffeeMode" mandatory density="compact" color="primary" variant="outlined" class="mb-3">
-            <v-btn value="existing" size="small">Existing coffee</v-btn>
-            <v-btn value="new" size="small">New coffee</v-btn>
+          <v-btn-toggle v-model="beverageMode" mandatory density="compact" color="primary" variant="outlined" class="mb-3">
+            <v-btn value="existing" size="small">Existing {{ config.beverage }}</v-btn>
+            <v-btn value="new" size="small">New {{ config.beverage }}</v-btn>
           </v-btn-toggle>
           <v-alert v-if="lookupNote" :type="lookupNote.type" variant="tonal" density="compact" class="mb-3">
             {{ lookupNote.text }}
           </v-alert>
           <v-autocomplete
-            v-if="coffeeMode === 'existing'"
+            v-if="beverageMode === 'existing'"
             v-model="form.beverage_id"
-            :items="coffeeItems"
-            label="Coffee"
+            :items="beverageItems"
+            :label="typeLabel(type)"
             :rules="[required]"
             auto-select-first
           ></v-autocomplete>
@@ -53,9 +53,9 @@
                 @click="lookup()"
               >Look up</v-btn>
             </div>
-            <v-combobox v-model="form.newBrand" :items="brands" label="Roaster" :rules="[required]"></v-combobox>
-            <v-text-field v-model="form.newName" label="Coffee name" :rules="[required]"></v-text-field>
-            <template v-for="field in coffeeDetailFields" :key="field.key">
+            <v-combobox v-model="form.newBrand" :items="brands" :label="config.maker" :rules="[required]"></v-combobox>
+            <v-text-field v-model="form.newName" :label="`${typeLabel(type)} name`" :rules="[required]"></v-text-field>
+            <template v-for="field in detailFields" :key="field.key">
               <v-textarea
                 v-if="field.type === 'textarea'"
                 v-model="form.newDetails[field.key]"
@@ -63,7 +63,7 @@
                 rows="2"
                 auto-grow
               ></v-textarea>
-              <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label"></v-text-field>
+              <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label" :type="field.type" step="any"></v-text-field>
             </template>
             <v-text-field v-model="form.newImageUrl" label="Image URL (optional)" clearable></v-text-field>
             <v-textarea v-model="form.newDescription" label="Description (optional)" rows="2" auto-grow></v-textarea>
@@ -104,7 +104,7 @@
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
 
         <div class="d-flex ga-3">
-          <v-text-field v-model="form.price" label="List price ($)" type="number" step="0.01" min="0"></v-text-field>
+          <v-text-field v-model="form.price" :label="type === 'cider' ? 'Total price ($)' : 'List price ($)'" type="number" step="0.01" min="0"></v-text-field>
           <v-text-field
             v-model="form.discount_pct"
             label="% off"
@@ -118,21 +118,21 @@
           ></v-text-field>
         </div>
         <div v-if="discountHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ discountHint }}</div>
-        <v-text-field v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
+        <v-text-field v-if="type === 'coffee'" v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
         <div v-if="variants.length > 1" class="mt-n3 mb-3">
-          <div class="text-caption text-medium-emphasis mb-1">Sizes on the product page</div>
+          <div class="text-caption text-medium-emphasis mb-1">{{ type === "coffee" ? "Sizes" : "Options" }} on the product page</div>
           <div class="d-flex flex-wrap ga-1">
             <v-chip
               v-for="(variant, i) in variants"
               :key="i"
               size="small"
               color="coffee"
-              :variant="Number(form.weight_g) === variant.weight_g && Number(form.price) === variant.price ? 'flat' : 'tonal'"
+              :variant="(!variant.weight_g || Number(form.weight_g) === variant.weight_g) && Number(form.price) === variant.price ? 'flat' : 'tonal'"
               @click="chooseVariant(variant)"
             >{{ variantLabel(variant) }}</v-chip>
           </div>
         </div>
-        <div v-else class="d-flex flex-wrap ga-1 mt-n3 mb-4">
+        <div v-else-if="type === 'coffee'" class="d-flex flex-wrap ga-1 mt-n3 mb-4">
           <v-chip
             v-for="size in bagSizes"
             :key="size.grams"
@@ -143,6 +143,38 @@
           >{{ size.label }}</v-chip>
         </div>
 
+        <template v-if="type !== 'coffee'">
+          <div class="d-flex ga-3">
+            <v-text-field v-if="type === 'cider'" v-model="form.quantity" label="How many" type="number" min="1" step="1"></v-text-field>
+            <v-text-field
+              v-if="type === 'cider' && isEdit && bag.status === 'stocked'"
+              v-model="form.quantity_left"
+              label="Left"
+              type="number"
+              min="1"
+              step="1"
+            ></v-text-field>
+            <v-text-field v-model="form.size_ml" :label="type === 'cider' ? 'Size of each (ml)' : 'Bottle size (ml)'" type="number" min="0"></v-text-field>
+          </div>
+          <div class="d-flex flex-wrap ga-1 mt-n3 mb-4">
+            <v-chip
+              v-for="ml in config.sizes"
+              :key="ml"
+              size="small"
+              :variant="Number(form.size_ml) === ml ? 'flat' : 'tonal'"
+              :color="type"
+              @click="form.size_ml = ml"
+            >{{ formatSize(ml) }}</v-chip>
+          </div>
+          <v-select
+            v-if="type === 'whiskey' && currentStatus === 'open'"
+            v-model="form.fill_pct"
+            :items="fillItems"
+            label="How full is it?"
+          ></v-select>
+        </template>
+
+        <template v-if="type === 'coffee'">
         <div class="d-flex ga-3">
           <v-text-field v-model="form.roast_date" label="Roast date" type="date" clearable></v-text-field>
           <v-text-field v-model="form.rest_days" label="Rest (days)" type="number" min="0" class="flex-grow-0" style="width: 120px;"></v-text-field>
@@ -158,16 +190,33 @@
           >{{ days }}d</v-chip>
         </div>
         <div v-if="restHint" class="text-caption text-medium-emphasis mt-n2 mb-4">{{ restHint }}</div>
+        </template>
 
         <v-textarea v-model="form.notes" label="Notes" rows="2" auto-grow clearable></v-textarea>
 
-
+        <!-- Only the owner decides who an entry is shared with. -->
+        <template v-if="partners.length && form.shared_with">
+          <div class="text-caption text-medium-emphasis mb-1">Share with</div>
+          <div class="d-flex flex-wrap ga-1 mb-1">
+            <v-chip
+              v-for="person in partners"
+              :key="person.id"
+              :variant="form.shared_with.includes(person.id) ? 'flat' : 'tonal'"
+              color="primary"
+              :prepend-icon="form.shared_with.includes(person.id) ? 'mdi-check' : 'mdi-account-outline'"
+              role="checkbox"
+              :aria-checked="form.shared_with.includes(person.id)"
+              @click="toggleShare(person.id)"
+            >{{ person.name }}</v-chip>
+          </div>
+          <div class="text-caption text-medium-emphasis mb-3">{{ sharingHint }}</div>
+        </template>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
         <v-btn variant="text" @click="close">Cancel</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" @click="save">{{ isEdit ? "Save" : "Add Bag" }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" @click="save">{{ isEdit ? "Save" : config.add }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -175,8 +224,8 @@
 
 <script>
 import axios from "@/axios";
-import { BEVERAGE_TYPES } from "../beverageTypes";
-import { BAG_SIZES, BAG_STATUSES, REST_DAY_PRESETS, matchVendorDiscount } from "../inventory";
+import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
+import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
 
 // Dates each status implies the bag has been through (the rest — e.g. a
 // frozen-then-thawed open bag — are behind "Other dates").
@@ -185,6 +234,7 @@ const STATUS_DATES = {
   ordered: ["ordered_at"],
   resting: ["ordered_at", "received_at"],
   frozen: ["ordered_at", "received_at", "frozen_at"],
+  stocked: ["ordered_at", "received_at"],
   open: ["ordered_at", "received_at", "opened_at"],
   finished: ["ordered_at", "received_at", "opened_at", "finished_at"],
   cancelled: ["ordered_at"],
@@ -198,6 +248,13 @@ const TIMESTAMP_FIELDS = [
   { key: "opened_at", label: "Opened" },
   { key: "finished_at", label: "Finished" },
 ];
+
+const BAG_FIELDS = ["vendor", "url", "price", "discount_pct", "notes"];
+const TYPE_FIELDS = {
+  coffee: ["weight_g", "roast_date", "rest_days"],
+  cider: ["size_ml", "quantity", "quantity_left"],
+  whiskey: ["size_ml", "fill_pct"],
+};
 
 function emptyForm() {
   return {
@@ -215,7 +272,14 @@ function emptyForm() {
     weight_g: "",
     roast_date: "",
     rest_days: "",
+    size_ml: "",
+    quantity: 1,
+    quantity_left: "",
+    fill_pct: 100,
     notes: "",
+    // Ids of the people it's shared with; null until loaded, and when it's
+    // someone else's entry.
+    shared_with: null,
     ...Object.fromEntries(TIMESTAMP_FIELDS.map(({ key }) => [key, ""])),
   };
 }
@@ -223,11 +287,13 @@ function emptyForm() {
 export default {
   props: {
     modelValue: { type: Boolean, default: false },
+    // Beverage type this is an inventory entry for.
+    type: { type: String, default: "coffee" },
     // Bag being edited; null to add a new one.
     bag: { type: Object, default: null },
-    // Beverage to add a bag of (e.g. from the coffee's detail page).
+    // Beverage to add a bag of (e.g. from its detail page).
     presetBeverage: { type: Object, default: null },
-    coffees: { type: Array, default: () => [] },
+    beverages: { type: Array, default: () => [] },
     vendors: { type: Array, default: () => [] },
     // Values to start the form with.
     prefill: { type: Object, default: null },
@@ -239,11 +305,11 @@ export default {
   data() {
     return {
       form: emptyForm(),
-      coffeeMode: "existing",
+      beverageMode: "existing",
       saving: false,
       error: "",
-      // Set once a new coffee is created, so retrying after a failed bag save
-      // doesn't create the coffee twice.
+      // Set once a new beverage is created, so retrying after a failed bag save
+      // doesn't create the beverage twice.
       createdBeverageId: null,
       imageWarning: false,
       lookupUrl: "",
@@ -251,30 +317,43 @@ export default {
       lookupNote: null,
       variants: [],
       vendorDiscounts: [],
+      // People the user shares inventory with (Settings).
+      partners: [],
       showAllDates: false,
       bagSizes: BAG_SIZES,
       restPresets: REST_DAY_PRESETS,
-      timestampFields: TIMESTAMP_FIELDS,
-      startStatusOptions: ["wishlist", "ordered", "resting", "frozen", "open"].map((value) => ({
-        value,
-        title: BAG_STATUSES[value].label,
-      })),
     };
   },
   computed: {
+    config() {
+      return INVENTORY_TYPES[this.type];
+    },
+    typeDates() {
+      return TIMESTAMP_FIELDS.filter(({ key }) => this.config.dates.includes(key));
+    },
+    startStatusOptions() {
+      return [...this.config.activeStatuses].reverse().map((value) => ({ value, title: statusInfo(value, this.type).label }));
+    },
+    fillItems() {
+      return FILL_LEVELS.map(({ pct, label }) => ({ value: pct, title: label }));
+    },
+    sharingHint() {
+      const chosen = this.partners.filter((p) => this.form.shared_with?.includes(p.id));
+      return chosen.length ? `${nameList(chosen)} can see, use and edit it too.` : "Only you will see it.";
+    },
     isEdit() {
       return !!this.bag;
     },
-    coffeeItems() {
-      return this.coffees
+    beverageItems() {
+      return this.beverages
         .map((c) => ({ value: c.id, title: this.beverageTitle(c) }))
         .sort((a, b) => a.title.localeCompare(b.title));
     },
     brands() {
-      return [...new Set(this.coffees.map((c) => c.brand))].sort();
+      return [...new Set(this.beverages.map((c) => c.brand))].sort();
     },
-    coffeeDetailFields() {
-      return BEVERAGE_TYPES.coffee.detailFields;
+    detailFields() {
+      return BEVERAGE_TYPES[this.type].detailFields;
     },
     currentStatus() {
       return this.isEdit ? this.bag.status : this.form.status;
@@ -283,14 +362,14 @@ export default {
       let implied = STATUS_DATES[this.currentStatus] || [];
       // A new bag that's already in the house rarely needs its order date.
       if (!this.isEdit && this.currentStatus !== "ordered") implied = implied.filter((key) => key !== "ordered_at");
-      return TIMESTAMP_FIELDS.filter(({ key }) => {
+      return this.typeDates.filter(({ key }) => {
         if (this.showAllDates || implied.includes(key)) return true;
         return Boolean(this.isEdit && this.bag[key]);
       });
     },
     hiddenDateCount() {
       if (this.currentStatus === "wishlist") return 0;
-      return TIMESTAMP_FIELDS.length - this.visibleDateFields.length;
+      return this.typeDates.length - this.visibleDateFields.length;
     },
     restHint() {
       const roast = this.form.roast_date;
@@ -340,6 +419,27 @@ export default {
     if (this.modelValue) this.reset();
   },
   methods: {
+    typeLabel,
+    formatSize,
+    // New entries start out shared with whoever the user shares with by default.
+    async loadSharing() {
+      const { form, bag } = this;
+      try {
+        const { data } = await axios.get("/api/sharing");
+        const links = data.links.filter((l) => l.status === "accepted");
+        this.partners = links.map((l) => l.person);
+        if (bag && !bag.is_mine) return;
+        form.shared_with = bag
+          ? bag.shared_with.map((p) => p.id)
+          : links.filter((l) => l.share_by_default).map((l) => l.person.id);
+      } catch (e) {
+        this.partners = []; // left out when saving, so the server decides
+      }
+    },
+    toggleShare(id) {
+      const { shared_with: ids } = this.form;
+      this.form.shared_with = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
+    },
     required(v) {
       return (v !== null && v !== undefined && String(v).trim() !== "") || "Required";
     },
@@ -365,18 +465,22 @@ export default {
       this.variants = [];
       this.showAllDates = false;
       this.form = emptyForm();
-      this.coffeeMode = this.coffees.length ? "existing" : "new";
+      this.beverageMode = this.beverages.length ? "existing" : "new";
       if (this.bag) {
-        for (const key of ["vendor", "url", "price", "discount_pct", "weight_g", "roast_date", "rest_days", "notes"]) {
+        for (const key of [...BAG_FIELDS, ...TYPE_FIELDS[this.type]]) {
           this.form[key] = this.bag[key] ?? "";
+        }
+        if (this.type === "whiskey") {
+          this.form.fill_pct = FILL_LEVELS.find((l) => l.label === fillLabel(this.bag.fill_pct ?? 100)).pct;
         }
         for (const { key } of TIMESTAMP_FIELDS) {
           this.form[key] = this.bag[key] ? this.bag[key].slice(0, 10) : "";
         }
       }
+      this.loadSharing();
       if (this.prefill) this.applyPrefill(this.prefill);
       if (this.autoLookup && !this.bag) {
-        this.coffeeMode = "new";
+        this.beverageMode = "new";
         this.lookupUrl = this.autoLookup.url || "";
         this.lookup(this.autoLookup.page);
       }
@@ -397,7 +501,7 @@ export default {
       this.looking = true;
       this.lookupNote = null;
       try {
-        const { data } = await axios.post("/api/scrape", { url: this.lookupUrl, ...(page ? { page } : {}) });
+        const { data } = await axios.post("/api/scrape", { url: this.lookupUrl, type: this.type, ...(page ? { page } : {}) });
         const bev = data.beverage || {};
         const prefill = { ...data.bag };
         if (data.match && !this.presetBeverage) {
@@ -433,10 +537,10 @@ export default {
     applyPrefill(prefill) {
       const { beverage_id, brand, name, details, image_url, description, ...bagFields } = prefill;
       if (beverage_id) {
-        this.coffeeMode = "existing";
+        this.beverageMode = "existing";
         this.form.beverage_id = beverage_id;
       } else if (brand || name) {
-        this.coffeeMode = "new";
+        this.beverageMode = "new";
         this.form.newBrand = brand || this.form.newBrand;
         this.form.newName = name || this.form.newName;
         this.form.newDetails = { ...this.form.newDetails, ...(details || {}) };
@@ -452,9 +556,9 @@ export default {
     close() {
       this.$emit("update:modelValue", false);
     },
-    async createCoffee() {
+    async createBeverage() {
       const data = new FormData();
-      data.append("type", "coffee");
+      data.append("type", this.type);
       data.append("brand", this.form.newBrand.trim());
       data.append("name", this.form.newName.trim());
       data.append("description", this.form.newDescription || "");
@@ -470,7 +574,7 @@ export default {
           const { data: created } = await post(withImage);
           return created.id;
         } catch (error) {
-          // The image host may refuse us; save the coffee without its picture.
+          // The image host may refuse us; save the beverage without its picture.
           if (!String(error.response?.data?.message || "").startsWith("Failed to fetch image")) throw error;
           this.imageWarning = true;
         }
@@ -480,9 +584,13 @@ export default {
     },
     bagPayload() {
       const payload = {};
-      for (const key of ["vendor", "url", "price", "discount_pct", "weight_g", "roast_date", "rest_days", "notes"]) {
+      for (const key of [...BAG_FIELDS, ...TYPE_FIELDS[this.type]]) {
         payload[key] = this.form[key] === "" ? null : this.form[key];
       }
+      // How many are left follows how many there are, unless it was changed.
+      if (this.isEdit && Number(this.form.quantity_left) === this.bag.quantity_left) delete payload.quantity_left;
+      if (this.currentStatus !== "open") delete payload.fill_pct;
+      if (this.form.shared_with) payload.shared_with = this.form.shared_with;
       for (const { key } of TIMESTAMP_FIELDS) {
         const value = this.form[key] || null;
         if (this.isEdit) {
@@ -496,12 +604,12 @@ export default {
     async save() {
       this.error = "";
       if (!this.isEdit && !this.presetBeverage) {
-        if (this.coffeeMode === "existing" && !this.form.beverage_id) {
-          this.error = "Pick a coffee, or switch to New coffee.";
+        if (this.beverageMode === "existing" && !this.form.beverage_id) {
+          this.error = `Pick a ${this.config.beverage}, or switch to New ${this.config.beverage}.`;
           return;
         }
-        if (this.coffeeMode === "new" && (!this.form.newBrand?.trim() || !this.form.newName?.trim())) {
-          this.error = "A new coffee needs a roaster and a name.";
+        if (this.beverageMode === "new" && (!this.form.newBrand?.trim() || !this.form.newName?.trim())) {
+          this.error = `A new ${this.config.beverage} needs a ${this.config.maker.toLowerCase()} and a name.`;
           return;
         }
       }
@@ -512,8 +620,8 @@ export default {
           ({ data: saved } = await axios.put(`/api/bags/${this.bag.id}`, this.bagPayload()));
         } else {
           let beverageId = this.presetBeverage?.id || this.form.beverage_id;
-          if (!this.presetBeverage && this.coffeeMode === "new") {
-            this.createdBeverageId = this.createdBeverageId || (await this.createCoffee());
+          if (!this.presetBeverage && this.beverageMode === "new") {
+            this.createdBeverageId = this.createdBeverageId || (await this.createBeverage());
             beverageId = this.createdBeverageId;
           }
           ({ data: saved } = await axios.post("/api/bags", {

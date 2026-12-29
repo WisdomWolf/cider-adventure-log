@@ -1,5 +1,11 @@
-"""Coffee bag inventory: bags move wishlist → ordered → resting → frozen →
-open → finished, and draws record coffee taken out of a bag (one dose at a
+"""Inventory. Every entry is a "bag", whatever it holds.
+
+Coffee bags move wishlist → ordered → resting → frozen → open → finished.
+Cider entries (some number of cans or bottles, drunk one at a time) and
+whiskey bottles (with a rough fill level) are "stocked" when they arrive; see
+BAG_TRANSITIONS.
+
+For coffee, draws record coffee taken out of a bag (one dose at a
 time) so remaining grams can be tracked without writing a review."""
 from datetime import date, datetime
 
@@ -7,7 +13,8 @@ from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
 from .extensions import db
-from .models import BAG_STATUSES, BAG_TRANSITIONS, Bag, Beverage, Draw, VendorDiscount, active_vendor_discounts, clear_vendor_discount_cache
+from .models import BAG_TRANSITIONS, Bag, Beverage, Draw, VendorDiscount, active_vendor_discounts, bag_share, clear_vendor_discount_cache, viewer_can_access
+from .sharing import default_share_users, sharing_partners
 
 inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
 
@@ -15,7 +22,7 @@ DEFAULT_DOSE_G = 16.0
 
 # Fields the client may set directly when creating or editing a bag.
 _TEXT_FIELDS = ('vendor', 'url', 'notes')
-_FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g')
+_FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g', 'size_ml')
 _INT_FIELDS = ('rest_days',)
 # Lifecycle dates (day only, like roast_date; the names predate that).
 _LIFECYCLE_FIELDS = (
@@ -85,19 +92,51 @@ def _apply_bag_fields(bag, data):
     for field in _DATE_FIELDS:
         if field in data:
             setattr(bag, field, parse_date(data[field], field))
+    if bag.beverage.type == 'cider':
+        _apply_quantity(bag, data)
+    if bag.beverage.type == 'whiskey' and 'fill_pct' in data:
+        fill = _number(data['fill_pct'], 'fill_pct', int)
+        if fill is not None and not 1 <= fill <= 100:
+            raise BadRequest("fill_pct must be between 1 and 100.")
+        bag.fill_pct = fill
+
+
+def _apply_quantity(bag, data):
+    """Sets how many cans or bottles a cider entry is for, and has left."""
+    before = (bag.quantity, bag.quantity_left)
+    if 'quantity' in data or bag.quantity is None:
+        quantity = _number(data.get('quantity'), 'quantity', int)
+        quantity = 1 if quantity is None else quantity
+        if quantity < 1:
+            raise BadRequest("quantity must be at least 1.")
+        if bag.quantity_left is None or bag.status != 'stocked' and bag.status != 'finished':
+            bag.quantity_left = quantity
+        else:
+            # Correcting how many were bought changes how many are left too.
+            bag.quantity_left = max(bag.quantity_left + quantity - bag.quantity, 0)
+        bag.quantity = quantity
+    if data.get('quantity_left') not in (None, ''):
+        bag.quantity_left = _number(data['quantity_left'], 'quantity_left', int)
+    if bag.quantity_left > bag.quantity:
+        raise BadRequest("There can't be more left than you bought.")
+    if bag.status == 'stocked' and bag.quantity_left < 1:
+        raise BadRequest("At least one has to be left; mark it finished instead.")
+    if before[0] is not None and before != (bag.quantity, bag.quantity_left):
+        # Undoing an earlier drink would bring back the old count.
+        bag.undo_stack = None
 
 
 def _stamp_transition(bag, to, at):
     """Records when a bag reached a status. Arriving in the house for the
     first time (resting, frozen or open straight from wishlist/ordered) also
-    stamps received_at; leaving the freezer stamps thawed_at."""
+    stamps received_at, as does stocked; leaving the freezer stamps thawed_at."""
     at = _day(at)
     from_status = bag.status
     if from_status == 'wishlist' and to != 'cancelled':
         bag.lock_discount()
     if to == 'ordered':
         bag.ordered_at = at
-    if to in ('resting', 'frozen', 'open') and from_status in ('wishlist', 'ordered'):
+    if to in ('resting', 'frozen', 'open', 'stocked') and from_status in ('wishlist', 'ordered'):
         bag.received_at = bag.received_at or at
     if from_status == 'frozen' and to in ('resting', 'open'):
         bag.thawed_at = at
@@ -105,15 +144,19 @@ def _stamp_transition(bag, to, at):
         bag.frozen_at = at
     if to == 'open':
         bag.opened_at = bag.opened_at or at
+        if bag.beverage.type == 'whiskey':
+            bag.fill_pct = bag.fill_pct or 100
     if to == 'finished':
         bag.finished_at = at
-    if from_status == 'finished' and to == 'open':
+    if from_status == 'finished' and to in ('open', 'stocked'):
         bag.finished_at = None
+        if to == 'stocked':
+            bag.quantity_left = max(bag.quantity_left or 0, 1)
     bag.status = to
 
 
 # Fields a status change can touch, and so what undo puts back.
-_UNDO_FIELDS = _LIFECYCLE_FIELDS + ('discount_pct',)
+_UNDO_FIELDS = _LIFECYCLE_FIELDS + ('discount_pct', 'quantity_left', 'fill_pct')
 _UNDO_DEPTH = 10
 
 
@@ -121,11 +164,15 @@ def _undo_value(value):
     return value.isoformat() if isinstance(value, date) else value
 
 
-def _transition_with_undo(bag, to, at):
-    """Changes status and remembers what it changed so undo can reverse it."""
+def _transition_with_undo(bag, to, at, drink=False):
+    """Changes status and remembers what it changed so undo can reverse it.
+    `drink` also takes one off a cider entry (whose status may stay the same)."""
     before = {f: getattr(bag, f) for f in _UNDO_FIELDS}
     from_status = bag.status
-    _stamp_transition(bag, to, at)
+    if drink:
+        bag.quantity_left -= 1
+    if to != from_status:
+        _stamp_transition(bag, to, at)
     changed = {f: _undo_value(v) for f, v in before.items() if getattr(bag, f) != v}
     stack = list(bag.undo_stack or [])
     stack.append({
@@ -135,16 +182,27 @@ def _transition_with_undo(bag, to, at):
     bag.undo_stack = stack[-_UNDO_DEPTH:]
 
 
-# Inventory is per user. Every bag lookup goes through these two helpers, so a
-# future "shared bag" only has to widen them.
+# Bags are visible to their owner and whoever they're shared with. Every bag
+# lookup goes through these helpers.
 
-def owned_bags():
-    """Query of the signed-in user's bags."""
-    return Bag.query.filter(Bag.user_id == current_user.id)
+def accessible_bags():
+    """Query of the bags the signed-in user has or that are shared with them."""
+    shared = db.select(bag_share.c.bag_id).where(bag_share.c.user_id == current_user.id)
+    return Bag.query.filter(db.or_(Bag.user_id == current_user.id, Bag.id.in_(shared)))
 
 
 def can_access_bag(bag):
-    return bag is not None and bag.user_id == current_user.id
+    return bag is not None and viewer_can_access(bag)
+
+
+def _set_shared_with(bag, user_ids):
+    """Shares a bag with exactly these people (the owner's connections)."""
+    if not isinstance(user_ids, list) or any(type(i) is not int for i in user_ids):
+        raise BadRequest("shared_with must be a list of user ids.")
+    partners = sharing_partners()
+    if any(i not in partners for i in user_ids):
+        raise BadRequest("You can only share with people you're connected to in Settings.")
+    bag.shared_with = [partners[i].other(current_user.id) for i in dict.fromkeys(user_ids)]
 
 
 def _get_bag(bag_id):
@@ -160,13 +218,29 @@ def _get_draw(draw_id):
 @inventory_bp.route('/bags', methods=['GET'])
 @login_required
 def list_bags():
-    query = owned_bags()
+    query = accessible_bags()
     if statuses := request.args.get('status'):
         query = query.filter(Bag.status.in_(statuses.split(',')))
     if beverage_id := request.args.get('beverage_id', type=int):
         query = query.filter(Bag.beverage_id == beverage_id)
+    if beverage_type := request.args.get('type'):
+        query = query.join(Bag.beverage).filter(Beverage.type == beverage_type)
     bags = query.order_by(Bag.created_at.desc(), Bag.id.desc()).all()
     return jsonify([b.to_dict() for b in bags])
+
+
+@inventory_bp.route('/bags/counts', methods=['GET'])
+@login_required
+def count_bags():
+    """How many inventory entries the user has per beverage type, including
+    finished ones, e.g. {"coffee": 12, "cider": 3}."""
+    rows = (
+        accessible_bags()
+        .join(Bag.beverage)
+        .with_entities(Beverage.type, db.func.count(Bag.id))
+        .group_by(Beverage.type)
+    )
+    return jsonify(dict(tuple(row) for row in rows))
 
 
 @inventory_bp.route('/bags/<int:bag_id>', methods=['GET'])
@@ -185,19 +259,25 @@ def create_bag():
     beverage = db.session.get(Beverage, data.get('beverage_id') or 0)
     if not beverage:
         return _error("A valid beverage_id is required.")
-    if beverage.type != 'coffee':
-        return _error("Inventory tracking is only available for coffee.")
+    if beverage.type not in BAG_TRANSITIONS:
+        return _error("Inventory tracking isn't available for this type of beverage.")
 
     status = data.get('status') or 'wishlist'
-    if status not in BAG_STATUSES:
+    if status not in BAG_TRANSITIONS[beverage.type]:
         return _error(f"Invalid status: {status!r}")
 
     active_vendor_discounts()  # load before the new bag joins the session
     bag = Bag(beverage=beverage, user_id=current_user.id)
     try:
-        _apply_bag_fields(bag, data)
+        with db.session.no_autoflush:
+            _apply_bag_fields(bag, data)
+            if 'shared_with' in data:
+                _set_shared_with(bag, data['shared_with'])
+            else:
+                bag.shared_with = default_share_users()
         at = parse_datetime(data.get('at')) or datetime.now()
     except BadRequest as e:
+        db.session.rollback()
         return _error(str(e))
     # Walk the new bag into its starting status so the usual timestamps get set
     # (e.g. adding a bag straight to "open" stamps received_at and opened_at),
@@ -222,9 +302,14 @@ def update_bag(bag_id):
     if not bag:
         return _error("Bag not found", 404)
     data = request.get_json(silent=True) or {}
+    if 'shared_with' in data and bag.user_id != current_user.id:
+        return _error("Only the person who added this can change who it's shared with.", 403)
     try:
         _apply_bag_fields(bag, data)
+        if 'shared_with' in data:
+            _set_shared_with(bag, data['shared_with'])
     except BadRequest as e:
+        db.session.rollback()
         return _error(str(e))
     db.session.commit()
     return jsonify(bag.to_dict())
@@ -234,26 +319,36 @@ def update_bag(bag_id):
 @login_required
 def order_wishlist():
     """Saves the wishlist's order: `bag_ids`, highest priority first. Bags that
-    have since left the wishlist are skipped, and ranked wishlist bags missing
-    from the list (e.g. from a stale page) keep their order after the rest."""
+    have since left the wishlist are skipped, and ranked wishlist bags of the
+    same type missing from the list (e.g. from a stale page) keep their order
+    after the rest.
+
+    A shared bag has one rank for everyone, so the order of shared bags is
+    joint. The ranks already in use are dealt out again rather than starting
+    from 0, so they stay about where they were among other people's own bags."""
     data = request.get_json(silent=True) or {}
     bag_ids = data.get('bag_ids')
     if not isinstance(bag_ids, list) or any(type(i) is not int for i in bag_ids):
         return _error("bag_ids must be a list of bag ids.")
     if len(set(bag_ids)) != len(bag_ids):
         return _error("bag_ids can't contain duplicates.")
-    owned = {b.id: b for b in owned_bags().filter(Bag.id.in_(bag_ids))}
+    owned = {b.id: b for b in accessible_bags().filter(Bag.id.in_(bag_ids))}
     if len(owned) != len(bag_ids):
         return _error("Bag not found", 404)
 
     ordered = [owned[i] for i in bag_ids if owned[i].status == 'wishlist']
+    types = {b.beverage.type for b in owned.values()}
     ordered += (
-        owned_bags()
-        .filter(Bag.status == 'wishlist', Bag.wishlist_rank.isnot(None), Bag.id.notin_(bag_ids))
+        accessible_bags()
+        .join(Bag.beverage)
+        .filter(Beverage.type.in_(types), Bag.status == 'wishlist', Bag.wishlist_rank.isnot(None), Bag.id.notin_(bag_ids))
         .order_by(Bag.wishlist_rank, Bag.created_at.desc(), Bag.id.desc())
         .all()
     )
-    for rank, bag in enumerate(ordered):
+    ranks = sorted({b.wishlist_rank for b in ordered if b.wishlist_rank is not None})
+    start = ranks[0] if ranks else len(ordered)
+    ranks = [*range(start - (len(ordered) - len(ranks)), start), *ranks]
+    for rank, bag in zip(ranks, ordered):
         bag.wishlist_rank = rank
     db.session.commit()
     return jsonify({"bag_ids": [b.id for b in ordered]})
@@ -265,6 +360,8 @@ def delete_bag(bag_id):
     bag = _get_bag(bag_id)
     if not bag:
         return _error("Bag not found", 404)
+    if bag.user_id != current_user.id:
+        return _error("Only the person who added this can delete it.", 403)
     if bag.children:
         return _error("Delete this bag's split portions first.", 409)
     db.session.delete(bag)
@@ -280,13 +377,35 @@ def transition_bag(bag_id):
         return _error("Bag not found", 404)
     data = request.get_json(silent=True) or {}
     to = data.get('to')
-    if to not in BAG_TRANSITIONS.get(bag.status, set()):
+    if to not in BAG_TRANSITIONS[bag.beverage.type].get(bag.status, set()):
         return _error(f"Can't move a bag from {bag.status!r} to {to!r}.")
     try:
         at = parse_datetime(data.get('at')) or datetime.now()
     except BadRequest as e:
         return _error(str(e))
     _transition_with_undo(bag, to, at)
+    db.session.commit()
+    return jsonify(bag.to_dict())
+
+
+@inventory_bp.route('/bags/<int:bag_id>/drink', methods=['POST'])
+@login_required
+def drink_one(bag_id):
+    """Takes one can or bottle off a cider entry; the last one finishes it."""
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    # Two people may tap at once: take the bag's current count, locked.
+    db.session.refresh(bag, with_for_update=True)
+    if bag.beverage.type != 'cider':
+        return _error("Only cider is counted by the can or bottle.")
+    if bag.status != 'stocked' or not bag.quantity_left:
+        return _error("You don't have any of these in stock.")
+    try:
+        at = parse_datetime((request.get_json(silent=True) or {}).get('at')) or datetime.now()
+    except BadRequest as e:
+        return _error(str(e))
+    _transition_with_undo(bag, 'finished' if bag.quantity_left == 1 else 'stocked', at, drink=True)
     db.session.commit()
     return jsonify(bag.to_dict())
 
@@ -323,8 +442,8 @@ def split_bag(bag_id):
     bag = _get_bag(bag_id)
     if not bag:
         return _error("Bag not found", 404)
-    if bag.status not in ('resting', 'frozen', 'open'):
-        return _error("Only bags you have on hand can be split.")
+    if bag.beverage.type != 'coffee' or bag.status not in ('resting', 'frozen', 'open'):
+        return _error("Only coffee bags you have on hand can be split.")
 
     data = request.get_json(silent=True) or {}
     portions = data.get('portions') or []
@@ -357,6 +476,7 @@ def split_bag(bag_id):
             beverage_id=bag.beverage_id,
             parent=bag,
             user_id=bag.user_id,
+            shared_with=list(bag.shared_with),
             status=status,
             vendor=bag.vendor,
             url=bag.url,
@@ -424,8 +544,8 @@ def delete_draw(draw_id):
     if not draw:
         return _error("Draw not found", 404)
     bag = draw.bag
-    if draw.rating:
-        draw.rating.draw = None
+    for rating in list(draw.ratings):
+        rating.draw = None
     db.session.delete(draw)
     db.session.commit()
     return jsonify({"bag": bag.to_dict()})
@@ -433,6 +553,8 @@ def delete_draw(draw_id):
 
 def create_draw(bag, grams=None, at=None):
     """Adds a draw to the session (caller commits)."""
+    if bag.beverage.type != 'coffee':
+        raise BadRequest("Doses are only tracked for coffee.")
     if bag.status not in ('resting', 'frozen', 'open'):
         raise BadRequest("You can only draw from a bag you have on hand.")
     grams = _number(grams, 'grams', float) if grams not in (None, '') else DEFAULT_DOSE_G
@@ -456,8 +578,8 @@ def attach_review_draw(rating, beverage_id, data, at):
         draw = _get_draw(draw_id)
         if not draw or draw.bag.beverage_id != beverage_id:
             raise BadRequest("That dose doesn't belong to this coffee.")
-        if draw.rating and draw.rating is not rating:
-            raise BadRequest("That dose has already been reviewed.")
+        if any(r.user_id == rating.user_id and r is not rating for r in draw.ratings):
+            raise BadRequest("You've already reviewed that dose.")
         rating.draw = draw
     elif bag_id := data.get('bag_id'):
         bag = _get_bag(bag_id)

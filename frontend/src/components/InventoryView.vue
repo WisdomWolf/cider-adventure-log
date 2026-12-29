@@ -4,9 +4,15 @@
       <div class="text-body-2 text-medium-emphasis">{{ summary }}</div>
       <v-spacer></v-spacer>
       <slot name="actions"></slot>
-      <v-btn variant="tonal" color="primary" prepend-icon="mdi-coffee-outline" @click="openCup()">Log a cup</v-btn>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openAddBag()">Add bag</v-btn>
+      <v-btn v-if="type === 'coffee'" variant="tonal" color="primary" prepend-icon="mdi-coffee-outline" @click="openCup()">Log a cup</v-btn>
+      <v-btn color="primary" prepend-icon="mdi-plus" @click="openAddBag()">{{ config.add }}</v-btn>
     </div>
+
+    <v-chip-group v-if="canFilter" v-model="filter" mandatory selected-class="text-primary" class="mb-2">
+      <v-chip value="all" size="small" filter>Everything</v-chip>
+      <v-chip value="shared" size="small" filter>Shared</v-chip>
+      <v-chip value="private" size="small" filter>Just me</v-chip>
+    </v-chip-group>
 
     <v-progress-linear v-if="loading && !bags.length" indeterminate color="primary" class="mb-4"></v-progress-linear>
 
@@ -20,7 +26,7 @@
         @keydown.enter.prevent="toggleSection(section.status)"
         @keydown.space.prevent="toggleSection(section.status)"
       >
-        <v-icon size="small" color="coffee">{{ section.icon }}</v-icon>
+        <v-icon size="small" :color="type">{{ section.icon }}</v-icon>
         <span class="font-display text-h6 font-weight-bold">{{ section.label }}</span>
         <span class="font-mono text-caption text-medium-emphasis">{{ section.count }}</span>
         <v-icon size="small" class="text-medium-emphasis">{{ isCollapsed(section.status) ? "mdi-chevron-down" : "mdi-chevron-up" }}</v-icon>
@@ -31,13 +37,15 @@
             :bag="bag"
             :group-count="count"
             :portion="portion"
-            :reorderable="section.status === 'wishlist' && section.count > 1"
+            :reorderable="section.status === 'wishlist' && section.count > 1 && !filtering"
             @move="moveWishlistBag"
             @toggle-group="toggleGroup(groupKey)"
             @undo="undo"
             :busy="busyBagId === bag.id"
             @transition="transition"
             @draw="quickDraw"
+            @drink="drink"
+            @fill="setFill"
             @log-cup="openCup"
             @custom-dose="openDose"
             @split="openSplit"
@@ -51,8 +59,8 @@
     </template>
 
     <div v-if="!loading && !bags.length" class="text-center text-medium-emphasis py-10">
-      <v-icon size="48" class="mb-2">mdi-coffee-outline</v-icon>
-      <div>No bags yet. Add one to your wishlist or log a bag you already have.</div>
+      <v-icon size="48" class="mb-2">{{ config.icon }}</v-icon>
+      <div>{{ config.empty }}</div>
     </div>
 
     <v-expansion-panels v-if="pastBags.length" class="mt-6" variant="accordion">
@@ -82,21 +90,23 @@
     </v-expansion-panels>
 
     <BagFormDialog
+      :type="type"
       v-model="form.open"
       :bag="form.bag"
       :preset-beverage="form.presetBeverage"
       :prefill="form.prefill"
-      :coffees="coffees"
+      :beverages="beverages"
       :vendors="vendors"
       :auto-lookup="form.autoLookup"
       @saved="onBagSaved"
     />
 
     <CupDialog
+      v-if="type === 'coffee'"
       v-model="cup.open"
       :bags="bags"
       :preset-bag-id="cup.bagId"
-      :coffees="coffees"
+      :coffees="beverages"
       @saved="onCupSaved"
     />
 
@@ -108,7 +118,7 @@
         <v-card-text>
           <v-text-field v-model="dose.grams" label="Grams" type="number" min="0" step="0.1" autofocus></v-text-field>
           <v-text-field v-model="dose.at" label="When" type="datetime-local"></v-text-field>
-          <div v-if="dose.draw?.rating_id" class="text-caption text-medium-emphasis">The review of this cup keeps its own date.</div>
+          <div v-if="dose.draw?.reviewed_by.length" class="text-caption text-medium-emphasis">Reviews of this cup keep their own date.</div>
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
@@ -162,7 +172,7 @@
             <v-list-item v-for="draw in [...(history.bag.draws || [])].reverse()" :key="draw.id" @click="openEditDose(draw)">
               <v-list-item-title class="font-mono">{{ formatGrams(draw.grams) }}</v-list-item-title>
               <v-list-item-subtitle class="dose-details">
-                {{ formatDateTime(draw.at) }} · {{ draw.user }}<template v-if="draw.rating_id"> · reviewed</template>
+                {{ formatDateTime(draw.at) }} · {{ draw.user }}<template v-if="draw.reviewed_by.length"> · {{ reviewedLabel(draw) }}</template>
               </v-list-item-subtitle>
               <template #append>
                 <v-icon size="small" class="text-medium-emphasis mr-2" role="img" aria-label="Edit dose">mdi-pencil</v-icon>
@@ -179,10 +189,11 @@
     <!-- Delete confirmation -->
     <v-dialog v-model="remove.open" max-width="400px">
       <v-card v-if="remove.bag">
-        <v-card-title class="font-display text-h6 font-weight-bold">Delete bag?</v-card-title>
+        <v-card-title class="font-display text-h6 font-weight-bold">{{ config.deleteTitle }}</v-card-title>
         <v-card-text>
-          {{ bagTitle(remove.bag) }} and its {{ remove.bag.draw_count }} logged dose{{ remove.bag.draw_count === 1 ? "" : "s" }} will be deleted.
-          Reviews stay, but lose their link to this bag. This can't be undone.
+          <template v-if="type !== 'coffee'">{{ bagTitle(remove.bag) }} will be removed from your inventory. Ratings stay. This can't be undone.</template>
+          <template v-else>{{ bagTitle(remove.bag) }} and its {{ remove.bag.draw_count }} logged dose{{ remove.bag.draw_count === 1 ? "" : "s" }} will be deleted.
+          Reviews stay, but lose their link to this bag. This can't be undone.</template>
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
@@ -208,25 +219,30 @@ import BagCard from "./BagCard.vue";
 import BagFormDialog from "./BagFormDialog.vue";
 import CupDialog from "./CupDialog.vue";
 import {
-  BAG_STATUSES,
   DEFAULT_DOSE_G,
+  INVENTORY_TYPES,
+  fillLabel,
   formatGrams,
+  nameList,
   nowLocalDatetime,
+  statusInfo,
   transitionLabel,
 } from "../inventory";
 
-const ACTIVE_STATUSES = ["open", "resting", "frozen", "ordered", "wishlist"];
+// Coffee's key predates the other types.
+const collapsedKey = (type) => `cask-and-cup:collapsed-bag-sections${type === "coffee" ? "" : `:${type}`}`;
 
-const COLLAPSED_KEY = "cask-and-cup:collapsed-bag-sections";
-
-function loadCollapsedSections() {
+function loadCollapsedSections(type) {
   try {
-    const saved = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "[]");
+    const saved = JSON.parse(localStorage.getItem(collapsedKey(type)) || "[]");
     return Array.isArray(saved) ? saved : [];
   } catch (e) {
     return [];
   }
 }
+
+// Bags not placed in the wishlist yet have no rank and come first.
+const wishlistRank = (bag) => bag.wishlist_rank ?? -Number.MAX_VALUE;
 
 // Lets the element's children be dragged by their .drag-handle. The value is
 // called with (from, to) indexes on a drop; without one, nothing is draggable.
@@ -261,20 +277,24 @@ export default {
   components: { BagCard, BagFormDialog, CupDialog },
   directives: { sortable },
   props: {
+    // Which beverage type's inventory to show. Doesn't change once mounted.
+    type: { type: String, default: "coffee" },
     // { url, page } collected by the bookmarklet/Shortcut on a product page.
     pendingImport: { type: Object, default: null },
   },
-  emits: ["view-beverage", "import-opened"],
+  emits: ["view-beverage", "import-opened", "loaded"],
   data() {
     return {
       bags: [],
-      coffees: [],
+      beverages: [],
+      // Show everything, only shared bags, or only the ones nobody else sees.
+      filter: "all",
       loading: false,
       busyBagId: null,
       // Portion groups the user has expanded to see each portion on its own.
       expandedGroups: [],
       // Status sections the user has folded away; remembered on this device.
-      collapsedSections: loadCollapsedSections(),
+      collapsedSections: loadCollapsedSections(this.type),
       form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
       // `draw` is the logged dose being changed, or null for a new one.
@@ -283,35 +303,51 @@ export default {
       history: { open: false, bag: null },
       remove: { open: false, bag: null },
       snackbar: { show: false, text: "", undo: null, error: false },
-      portionStatusOptions: ["frozen", "resting", "open"].map((value) => ({ value, title: BAG_STATUSES[value].label })),
+      portionStatusOptions: ["frozen", "resting", "open"].map((value) => ({ value, title: statusInfo(value).label })),
     };
   },
   computed: {
+    config() {
+      return INVENTORY_TYPES[this.type];
+    },
+    canFilter() {
+      const shared = this.bags.filter(this.isShared).length;
+      return shared > 0 && shared < this.bags.length;
+    },
+    filtering() {
+      return this.canFilter && this.filter !== "all";
+    },
+    visibleBags() {
+      return this.filtering ? this.bags.filter((b) => this.isShared(b) === (this.filter === "shared")) : this.bags;
+    },
     activeSections() {
-      return ACTIVE_STATUSES.map((status) => {
-        const bags = this.sortedBags(this.bags.filter((b) => b.status === status), status);
-        return { status, ...BAG_STATUSES[status], count: bags.length, cards: this.groupPortions(bags) };
+      return this.config.activeStatuses.map((status) => {
+        const bags = this.sortedBags(this.visibleBags.filter((b) => b.status === status), status);
+        return { status, ...statusInfo(status, this.type), count: bags.length, cards: this.groupPortions(bags) };
       }).filter((section) => section.count);
     },
     wishlist() {
       return this.sortedBags(this.bags.filter((b) => b.status === "wishlist"), "wishlist");
     },
     pastBags() {
-      return this.bags
+      return this.visibleBags
         .filter((b) => b.status === "finished" || b.status === "cancelled")
         .sort((a, b) => (b.finished_at || b.created_at || "").localeCompare(a.finished_at || a.created_at || ""));
     },
     onHandGrams() {
-      return this.bags
+      return this.visibleBags
         .filter((b) => ["open", "resting", "frozen"].includes(b.status))
         .reduce((sum, b) => sum + (b.remaining_g || 0), 0);
     },
     summary() {
-      const counts = ACTIVE_STATUSES.map((s) => [s, this.bags.filter((b) => b.status === s).length])
+      const counts = this.config.activeStatuses.map((s) => [s, this.visibleBags.filter((b) => b.status === s).length])
         .filter(([, n]) => n)
-        .map(([s, n]) => `${n} ${BAG_STATUSES[s].label.toLowerCase()}`);
+        .map(([s, n]) => `${n} ${statusInfo(s, this.type).label.toLowerCase()}`);
       if (!counts.length) return "";
-      return `${counts.join(" · ")} — ${formatGrams(this.onHandGrams)} on hand`;
+      const line = counts.join(" · ");
+      if (this.type === "coffee") return `${line} — ${formatGrams(this.onHandGrams)} on hand`;
+      const left = this.visibleBags.filter((b) => b.status === "stocked").reduce((sum, b) => sum + (b.quantity_left || 0), 0);
+      return this.type === "cider" && left ? `${line} — ${left} to drink` : line;
     },
     vendors() {
       return [...new Set(this.bags.map((b) => b.vendor).filter(Boolean))].sort();
@@ -342,6 +378,14 @@ export default {
   },
   methods: {
     formatGrams,
+    isShared(bag) {
+      return !bag.is_mine || bag.shared_with.length > 0;
+    },
+    // Just "reviewed" when it's the review of whoever made the cup.
+    reviewedLabel(draw) {
+      const own = draw.reviewed_by.length === 1 && draw.reviewed_by[0].id === draw.user_id;
+      return own ? "reviewed" : `reviewed by ${nameList(draw.reviewed_by)}`;
+    },
     bagTitle(bag) {
       return bag?.beverage ? `${bag.beverage.brand} — ${bag.beverage.name}` : "";
     },
@@ -394,7 +438,7 @@ export default {
         ? this.collapsedSections.filter((s) => s !== status)
         : [...this.collapsedSections, status];
       try {
-        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(this.collapsedSections));
+        localStorage.setItem(collapsedKey(this.type), JSON.stringify(this.collapsedSections));
       } catch (e) {
         // Storage unavailable (private mode); the sections just won't stay folded.
       }
@@ -418,7 +462,7 @@ export default {
         // The user's own order; bags not placed yet come first, newest on top.
         return [...bags].sort(
           (a, b) =>
-            (a.wishlist_rank ?? -1) - (b.wishlist_rank ?? -1) ||
+            wishlistRank(a) - wishlistRank(b) ||
             (b.created_at || "").localeCompare(a.created_at || "") ||
             b.id - a.id
         );
@@ -427,6 +471,7 @@ export default {
         resting: (b) => b.ready_on || b.received_at,
         frozen: (b) => b.frozen_at,
         ordered: (b) => b.ordered_at,
+        stocked: (b) => b.received_at,
       }[status];
       // Oldest first, to use those first.
       return [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
@@ -458,12 +503,13 @@ export default {
     async refresh() {
       this.loading = true;
       try {
-        const [{ data: bags }, { data: coffees }] = await Promise.all([
-          axios.get("/api/bags"),
-          axios.get("/api/beverages", { params: { type: "coffee" } }),
+        const [{ data: bags }, { data: beverages }] = await Promise.all([
+          axios.get("/api/bags", { params: { type: this.type } }),
+          axios.get("/api/beverages", { params: { type: this.type } }),
         ]);
         this.bags = bags;
-        this.coffees = coffees;
+        this.beverages = beverages;
+        this.$emit("loaded", bags.length);
       } catch (error) {
         this.notify(`Couldn't load inventory: ${error.response?.data?.message || error.message}`, { error: true });
       } finally {
@@ -508,6 +554,32 @@ export default {
         this.busyBagId = null;
       }
     },
+    async drink(bag) {
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.post(`/api/bags/${bag.id}/drink`, { at: nowLocalDatetime() });
+        this.replaceBag(data);
+        const left = data.quantity_left ? `${data.quantity_left} left` : "that was the last one";
+        this.notify(`Enjoy the ${bag.beverage.name} · ${left}`, { undo: () => this.undo(data) });
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+        await this.refresh(); // someone it's shared with may have had the last one
+      } finally {
+        this.busyBagId = null;
+      }
+    },
+    async setFill(bag, pct) {
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.put(`/api/bags/${bag.id}`, { fill_pct: pct });
+        this.replaceBag(data);
+        this.notify(`${bag.beverage.name}: ${fillLabel(pct).toLowerCase()}`);
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+      } finally {
+        this.busyBagId = null;
+      }
+    },
     async undo(bag) {
       if (!bag.undo) return;
       const label = transitionLabel(bag.undo.from, bag.undo.to).toLowerCase();
@@ -515,7 +587,7 @@ export default {
       try {
         const { data } = await axios.post(`/api/bags/${bag.id}/undo`);
         this.replaceBag(data);
-        this.notify(`Undid ${label} · back to ${BAG_STATUSES[data.status].label.toLowerCase()}`);
+        this.notify(`Undid ${label} · back to ${statusInfo(data.status, this.type).label.toLowerCase()}`);
       } catch (error) {
         this.notify(error.response?.data?.message || error.message, { error: true });
       } finally {

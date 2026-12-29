@@ -47,6 +47,10 @@ class User(UserMixin, db.Model):
     def preference(self, key):
         return (self.preferences or {}).get(key, USER_PREFERENCES[key]['default'])
 
+    def to_person(self) -> dict:
+        """How this user appears to others."""
+        return {"id": self.id, "name": self.display_name or self.email}
+
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
 
@@ -122,7 +126,7 @@ class Beverage(db.Model):
             "bags": [
                 b.to_dict(include_beverage=False)
                 for b in sorted(self.bags, key=lambda b: b.created_at or datetime.min, reverse=True)
-                if _viewer_owns(b)
+                if viewer_can_access(b)
             ],
             "details": self.type_details(),
         })
@@ -202,6 +206,9 @@ class Barcode(db.Model):
 
 
 class Rating(db.Model):
+    # Each person can review a dose once.
+    __table_args__ = (db.UniqueConstraint('draw_id', 'user_id', name='uq_rating_draw_user'),)
+
     id: Mapped[int] = mapped_column(primary_key=True)
     beverage_id: Mapped[int] = mapped_column(
         db.ForeignKey('beverage.id'),
@@ -221,8 +228,7 @@ class Rating(db.Model):
     # reviews of things not in inventory (cafe cups, samples) and for cider/whiskey.
     draw_id: Mapped[Optional[int]] = mapped_column(
         db.ForeignKey('draw.id', ondelete='SET NULL'),
-        nullable=True,
-        unique=True
+        nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
@@ -232,7 +238,7 @@ class Rating(db.Model):
 
     beverage: Mapped["Beverage"] = db.relationship(back_populates="ratings")
     user: Mapped["User"] = db.relationship(back_populates="ratings")
-    draw: Mapped[Optional["Draw"]] = db.relationship(back_populates="rating")
+    draw: Mapped[Optional["Draw"]] = db.relationship(back_populates="ratings")
 
     def to_dict(self) -> dict:
         bag = self.draw.bag if self.draw else None
@@ -257,38 +263,106 @@ class Rating(db.Model):
         }
 
 
-# Bag lifecycle. Each status maps to the statuses it may move to next.
+# Bag lifecycle, per beverage type. Each status maps to the statuses it may
+# move to next. "stocked" is a cider or whiskey that's in the house unopened.
 BAG_TRANSITIONS = {
-    "wishlist": {"ordered", "resting", "frozen", "open", "cancelled"},
-    "ordered": {"resting", "frozen", "open", "cancelled", "wishlist"},
-    "resting": {"frozen", "open", "finished"},
-    "frozen": {"resting", "open", "finished"},
-    "open": {"frozen", "finished"},
-    "finished": {"open"},
-    "cancelled": {"wishlist"},
+    "coffee": {
+        "wishlist": {"ordered", "resting", "frozen", "open", "cancelled"},
+        "ordered": {"resting", "frozen", "open", "cancelled", "wishlist"},
+        "resting": {"frozen", "open", "finished"},
+        "frozen": {"resting", "open", "finished"},
+        "open": {"frozen", "finished"},
+        "finished": {"open"},
+        "cancelled": {"wishlist"},
+    },
+    # An entry is a number of identical cans or bottles, drunk one at a time.
+    "cider": {
+        "wishlist": {"ordered", "stocked", "cancelled"},
+        "ordered": {"stocked", "cancelled", "wishlist"},
+        "stocked": {"finished"},
+        "finished": {"stocked"},
+        "cancelled": {"wishlist"},
+    },
+    # An entry is one bottle, with a rough fill level once it's open.
+    "whiskey": {
+        "wishlist": {"ordered", "stocked", "open", "cancelled"},
+        "ordered": {"stocked", "open", "cancelled", "wishlist"},
+        "stocked": {"open", "finished"},
+        "open": {"finished"},
+        "finished": {"open"},
+        "cancelled": {"wishlist"},
+    },
 }
-BAG_STATUSES = tuple(BAG_TRANSITIONS)
-# Statuses in which the coffee is physically in the house.
-IN_HAND_STATUSES = {"resting", "frozen", "open"}
 
 
 def _iso(value):
     return value.isoformat() if value else None
 
 
-def _viewer_owns(bag) -> bool:
-    """Bags are per user; outside a request (CLI, migrations) show all."""
+def _viewer_is(user_id) -> bool:
+    return has_request_context() and current_user.is_authenticated and current_user.id == user_id
+
+
+def viewer_can_access(bag) -> bool:
+    """Bags are visible to their owner and anyone they're shared with; outside
+    a request (CLI, migrations) show all."""
     if not has_request_context():
         return True
-    return current_user.is_authenticated and bag.user_id == current_user.id
+    return current_user.is_authenticated and (
+        bag.user_id == current_user.id or any(u.id == current_user.id for u in bag.shared_with)
+    )
+
+
+# Who can use a bag besides its owner. See api/sharing.py.
+bag_share = db.Table(
+    'bag_share',
+    db.Column('bag_id', db.ForeignKey('bag.id', ondelete='CASCADE'), primary_key=True),
+    db.Column('user_id', db.ForeignKey('user.id', ondelete='CASCADE'), primary_key=True, index=True),
+)
+
+
+class SharingLink(db.Model):
+    """Two people sharing inventory, or an invitation to (not accepted yet)."""
+    __table_args__ = (db.UniqueConstraint('inviter_id', 'invitee_id', name='uq_sharing_link_pair'),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inviter_id: Mapped[int] = mapped_column(db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+    invitee_id: Mapped[int] = mapped_column(db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+    accepted_at: Mapped[Optional[datetime]]
+    # Whether each person's new bags are shared with the other from the start.
+    inviter_default: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=db.false())
+    invitee_default: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=db.false())
+    created_at: Mapped[datetime] = mapped_column(insert_default=func.now(), default=None, nullable=True)
+
+    inviter: Mapped["User"] = db.relationship(foreign_keys=[inviter_id])
+    invitee: Mapped["User"] = db.relationship(foreign_keys=[invitee_id])
+
+    def other(self, user_id) -> "User":
+        return self.invitee if self.inviter_id == user_id else self.inviter
+
+    def shares_by_default(self, user_id) -> bool:
+        return self.inviter_default if self.inviter_id == user_id else self.invitee_default
+
+    def to_dict(self, viewer_id) -> dict:
+        if self.accepted_at:
+            status = "accepted"
+        else:
+            status = "sent" if self.inviter_id == viewer_id else "received"
+        return {
+            "id": self.id,
+            "person": self.other(viewer_id).to_person(),
+            "status": status,
+            "share_by_default": self.shares_by_default(viewer_id),
+        }
 
 
 UNDO_RECENT_HOURS = 24
 
 
 class Bag(db.Model):
-    """A physical bag of coffee (or a wished-for one), from wishlist through
-    to finished. Splitting a bag creates child bags (e.g. decaf portioned into
+    """Something in a user's inventory (or wished for), from wishlist through
+    to finished: a bag of coffee, some cans or bottles of a cider, or a bottle
+    of whiskey. Splitting a bag creates child bags (e.g. decaf portioned into
     jars for the freezer) whose weight comes out of the parent."""
     id: Mapped[int] = mapped_column(primary_key=True)
     beverage_id: Mapped[int] = mapped_column(
@@ -301,7 +375,7 @@ class Bag(db.Model):
         nullable=True,
         index=True
     )
-    # Whose inventory this bag is in. Each user sees and changes only their own.
+    # Whose bag this is. Others only see it if it's in their bag_share.
     user_id: Mapped[Optional[int]] = mapped_column(
         db.ForeignKey('user.id'),
         nullable=True,
@@ -315,6 +389,13 @@ class Bag(db.Model):
     price: Mapped[Optional[float]]
     discount_pct: Mapped[Optional[float]]
     weight_g: Mapped[Optional[float]]
+    # Cider and whiskey: the size of one can or bottle.
+    size_ml: Mapped[Optional[float]]
+    # Cider: how many this entry was for, and how many haven't been drunk.
+    quantity: Mapped[Optional[int]]
+    quantity_left: Mapped[Optional[int]]
+    # Whiskey: roughly how full the bottle is, once open.
+    fill_pct: Mapped[Optional[int]]
     roast_date: Mapped[Optional[date]]
     rest_days: Mapped[Optional[int]]
     notes: Mapped[Optional[str]]
@@ -337,6 +418,8 @@ class Bag(db.Model):
     )
 
     beverage: Mapped["Beverage"] = db.relationship(back_populates="bags")
+    owner: Mapped[Optional["User"]] = db.relationship()
+    shared_with: Mapped[list["User"]] = db.relationship(secondary=bag_share, order_by="User.id")
     parent: Mapped[Optional["Bag"]] = db.relationship(
         back_populates="children",
         remote_side="Bag.id"
@@ -431,6 +514,10 @@ class Bag(db.Model):
         data = {
             "id": self.id,
             "beverage_id": self.beverage_id,
+            "beverage_type": self.beverage.type,
+            "owner": self.owner.to_person() if self.owner else None,
+            "is_mine": _viewer_is(self.user_id),
+            "shared_with": [u.to_person() for u in self.shared_with],
             "parent_bag_id": self.parent_bag_id,
             "child_bag_ids": [c.id for c in self.children],
             "status": self.status,
@@ -442,6 +529,10 @@ class Bag(db.Model):
             "discount_is_auto": self.discount_pct is None and discount is not None,
             "effective_price": paid,
             "weight_g": self.weight_g,
+            "size_ml": self.size_ml,
+            "quantity": self.quantity,
+            "quantity_left": self.quantity_left,
+            "fill_pct": self.fill_pct,
             "used_g": self.used_g,
             "split_g": self.split_g,
             "remaining_g": self.remaining_g,
@@ -491,7 +582,8 @@ class Draw(db.Model):
 
     bag: Mapped["Bag"] = db.relationship(back_populates="draws")
     user: Mapped["User"] = db.relationship()
-    rating: Mapped[Optional["Rating"]] = db.relationship(back_populates="draw")
+    # Whoever made the cup, anyone who tasted it can review it.
+    ratings: Mapped[list["Rating"]] = db.relationship(back_populates="draw", order_by="Rating.id")
 
     def to_dict(self) -> dict:
         return {
@@ -499,9 +591,11 @@ class Draw(db.Model):
             "bag_id": self.bag_id,
             "user_id": self.user_id,
             "user": self.user.display_name or self.user.email,
+            "is_mine": _viewer_is(self.user_id),
             "grams": self.grams,
             "at": _iso(self.at),
-            "rating_id": self.rating.id if self.rating else None,
+            "reviewed_by_me": any(_viewer_is(r.user_id) for r in self.ratings),
+            "reviewed_by": [r.user.to_person() for r in self.ratings],
         }
 
 

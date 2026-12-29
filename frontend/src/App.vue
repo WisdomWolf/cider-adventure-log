@@ -23,11 +23,11 @@
           icon
           variant="text"
           size="small"
-          :title="feedbackNew ? `Settings · ${feedbackNew} new feedback` : 'Settings'"
+          :title="settingsTitle"
           aria-label="Settings"
           @click="showSettings = true"
         >
-          <v-badge v-if="feedbackNew" :content="feedbackNew" color="error" floating>
+          <v-badge v-if="feedbackNew + invitations" :content="feedbackNew + invitations" color="error" floating>
             <v-icon>mdi-cog</v-icon>
           </v-badge>
           <v-icon v-else>mdi-cog</v-icon>
@@ -58,9 +58,9 @@
           <v-tabs :model-value="selectedType" color="primary" class="mb-4" @update:model-value="onTabChange">
             <v-tab v-for="tab in typeTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</v-tab>
           </v-tabs>
-          <!-- Coffee has a bag inventory alongside the list of coffees. -->
+          <!-- Each type has the user's inventory alongside the full list. -->
           <v-btn-toggle
-            v-if="selectedType === 'coffee'"
+            v-if="inventoryType"
             :model-value="view"
             mandatory
             color="primary"
@@ -69,14 +69,17 @@
             class="mb-4"
             @update:model-value="onViewChange"
           >
-            <v-btn value="inventory" prepend-icon="mdi-package-variant-closed">My bags</v-btn>
-            <v-btn value="catalog" prepend-icon="mdi-format-list-bulleted">All coffees</v-btn>
+            <v-btn value="inventory" prepend-icon="mdi-package-variant-closed">{{ inventoryType.mine }}</v-btn>
+            <v-btn value="catalog" prepend-icon="mdi-format-list-bulleted">{{ inventoryType.all }}</v-btn>
           </v-btn-toggle>
           <InventoryView
             v-if="showInventory"
             ref="inventory"
+            :key="selectedType"
+            :type="selectedType"
             :pending-import="pendingImport"
             @import-opened="pendingImport = null"
+            @loaded="stockCounts[selectedType] = $event"
             @view-beverage="viewBeverage"
           />
           <BeverageTable
@@ -105,7 +108,7 @@
           :beverageBrands="beverageBrands"
           :beverageNames="beverageNames"
           @go-back="goBack"
-          @refresh-beverage="fetchBeverageDetails(selectedBeverage.id)"
+          @refresh-beverage="refreshBeverage"
         />
       </v-container>
     </v-main>
@@ -134,6 +137,7 @@ import FeedbackInbox from "./components/FeedbackInbox.vue";
 import axios from "./axios";
 import { fetchCurrentUser, logout } from "./services/auth";
 import { BEVERAGE_TYPE_OPTIONS } from "./beverageTypes";
+import { INVENTORY_TYPES } from "./inventory";
 import { decodeImportFragment } from "./bookmarklet";
 
 const PENDING_IMPORT_KEY = "cask-and-cup:pending-import";
@@ -186,9 +190,13 @@ export default {
   data() {
     return {
       typeTabs: [{ value: null, label: "All" }, ...BEVERAGE_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.title }))],
-      // Under the Coffee tab: "inventory" (bags, the default) or "catalog"
-      // (the list of coffees). Other tabs always show the catalog.
+      // Under each type's tab: "inventory" (what the user has) or "catalog"
+      // (the full list). The All tab always shows the catalog.
       view: "inventory",
+      // Inventory entries per type, e.g. { coffee: 12 }; see defaultView.
+      stockCounts: {},
+      // Requests to share inventory that are waiting for this user's answer.
+      invitations: 0,
       // Product data from the bookmarklet/Shortcut, waiting to become a bag.
       pendingImport: null,
       selectedType: null,
@@ -221,14 +229,23 @@ export default {
     };
   },
   computed: {
+    inventoryType() {
+      return INVENTORY_TYPES[this.selectedType] || null;
+    },
     showInventory() {
-      return this.selectedType === "coffee" && this.view === "inventory";
+      return Boolean(this.inventoryType) && this.view === "inventory";
+    },
+    settingsTitle() {
+      const news = [];
+      if (this.feedbackNew) news.push(`${this.feedbackNew} new feedback`);
+      if (this.invitations) news.push(`${this.invitations} sharing invitation${this.invitations === 1 ? "" : "s"}`);
+      return ["Settings", ...news].join(" · ");
     },
     // Where the user is, in words, for feedback reports.
     feedbackView() {
       const tab = this.typeTabs.find((t) => t.value === this.selectedType)?.label || "All";
       if (this.selectedBeverage) return `${tab} › ${this.selectedBeverage.brand || ""} ${this.selectedBeverage.name || ""}`.trim();
-      if (this.selectedType === "coffee") return `${tab} › ${this.view === "inventory" ? "My bags" : "All coffees"}`;
+      if (this.inventoryType) return `${tab} › ${this.view === "inventory" ? this.inventoryType.mine : this.inventoryType.all}`;
       return tab;
     },
     isDark() {
@@ -259,6 +276,29 @@ export default {
     },
   },
   methods: {
+    // Coffee opens on the inventory; other types do once there's something in it.
+    defaultView(type) {
+      return type === "coffee" || this.stockCounts[type] ? "inventory" : "catalog";
+    },
+    async loadStockCounts() {
+      try {
+        const { data } = await axios.get("/api/bags/counts");
+        this.stockCounts = data;
+      } catch (e) {
+        this.stockCounts = {};
+      }
+    },
+    async loadInvitations() {
+      try {
+        const { data } = await axios.get("/api/sharing");
+        this.invitations = data.links.filter((l) => l.status === "received").length;
+      } catch (e) {
+        this.invitations = 0;
+      }
+    },
+    async refreshBeverage() {
+      await Promise.all([this.fetchBeverageDetails(this.selectedBeverage.id), this.loadStockCounts()]);
+    },
     async loadFeedbackSummary() {
       if (!this.currentUser?.is_admin) return;
       try {
@@ -275,6 +315,8 @@ export default {
       setStoredTheme(next);
     },
     async handleLoggedIn(user) {
+      await this.loadStockCounts();
+      this.loadInvitations();
       await this.applyStateFromUrl();
       this.takePendingImport();
       this.currentUser = user;
@@ -340,15 +382,18 @@ export default {
       this.syncUrl(true);
     },
     onSettingsToggled(open) {
-      // Discounts or brand names may have changed.
+      // Discounts, sharing or brand names may have changed.
       if (!open) {
+        this.loadInvitations();
+        this.loadStockCounts();
         this.$refs.inventory?.refresh();
         this.fetchBeverages();
       }
     },
     onTabChange(newType) {
       this.selectedType = newType;
-      if (newType === "coffee") this.view = "inventory";
+      this.view = this.defaultView(newType);
+      this.loadStockCounts(); // for next time: others may share something
       this.page = 1;
       this.fetchBeverages();
       this.syncUrl();
@@ -378,7 +423,8 @@ export default {
     syncUrl(push = false) {
       const params = new URLSearchParams();
       if (this.selectedType) params.set("type", this.selectedType);
-      if (this.selectedType === "coffee" && this.view === "catalog") params.set("view", "catalog");
+      // Coffee's inventory is always its default, so its links leave it out.
+      if (this.inventoryType && (this.selectedType !== "coffee" || this.view === "catalog")) params.set("view", this.view);
       if (this.page > 1) params.set("page", this.page);
       if (this.itemsPerPage !== 10) params.set("perPage", this.itemsPerPage);
       if (this.sortBy && this.sortBy.length) {
@@ -424,7 +470,7 @@ export default {
       if (!last || !this.typeTabs.some((t) => t.value === last.type)) return;
       const params = new URLSearchParams();
       if (last.type) params.set("type", last.type);
-      if (last.type === "coffee" && last.view === "catalog") params.set("view", "catalog");
+      if (last.type && last.view === "catalog") params.set("view", "catalog");
       const query = params.toString();
       if (query) window.history.replaceState({}, "", `${window.location.pathname}?${query}`);
     },
@@ -433,7 +479,7 @@ export default {
       // ?view=inventory on its own is the older inventory link (still used by
       // bookmarklets already installed); it means the Coffee tab's bags.
       this.selectedType = params.get("type") || (params.get("view") === "inventory" ? "coffee" : null);
-      this.view = params.get("view") === "catalog" ? "catalog" : "inventory";
+      this.view = ["catalog", "inventory"].includes(params.get("view")) ? params.get("view") : this.defaultView(this.selectedType);
       this.page = parseInt(params.get("page"), 10) || 1;
       this.itemsPerPage = parseInt(params.get("perPage"), 10) || 10;
 
@@ -492,6 +538,14 @@ export default {
       }
     });
 
+    // Someone sharing the inventory may have changed it in the meantime.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !this.currentUser) return;
+      this.$refs.inventory?.refresh();
+      this.loadStockCounts();
+      this.loadInvitations();
+    });
+
     // Stash any bookmarklet import before the login check can redirect away.
     takeImportFromUrl();
 
@@ -500,6 +554,8 @@ export default {
       if (this.currentUser) {
         // Restore list state (page/sort/etc.) before BeverageTable mounts, so it
         // doesn't briefly mount with an empty beverage list and clamp the page.
+        await this.loadStockCounts();
+        this.loadInvitations();
         this.restoreLastTab();
         await this.applyStateFromUrl();
         this.takePendingImport();

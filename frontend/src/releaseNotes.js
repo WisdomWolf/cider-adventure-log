@@ -4,6 +4,14 @@
 
 export const RELEASE_NOTES = [
   {
+    date: "2026-12-29",
+    items: [
+      "Cider and whiskey now have an inventory and wishlist, like coffee. Count down your cans and bottles of cider, and keep a rough level for open whiskey.",
+      "Share your inventory: invite someone in Settings, then choose who each coffee, cider or whiskey is shared with. You can share new items automatically.",
+      "Two people can review the same cup of coffee: Log a cup offers any dose from the bag today that you haven't reviewed, whoever made it.",
+    ],
+  },
+  {
     date: "2026-12-25",
     items: [
       "Put your wishlist in your own order: drag a bag by the handle on its left, or use Move to top / Move to bottom in its menu.",

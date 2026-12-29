@@ -1,0 +1,140 @@
+import pytest
+
+from api.extensions import db
+from api.models import CiderDetails, WhiskeyDetails
+
+
+@pytest.fixture
+def cider(app):
+    beverage = CiderDetails(brand='Eden', name='Harvest')
+    db.session.add(beverage)
+    db.session.commit()
+    return beverage.id
+
+
+@pytest.fixture
+def whiskey(app):
+    beverage = WhiskeyDetails(brand='Ardbeg', name='Ten')
+    db.session.add(beverage)
+    db.session.commit()
+    return beverage.id
+
+
+def make_bag(client, beverage, **fields):
+    resp = client.post('/api/bags', json={'beverage_id': beverage, **fields})
+    assert resp.status_code == 201, resp.json
+    return resp.json
+
+
+def move(client, bag, to, **data):
+    return client.post(f"/api/bags/{bag['id']}/transition", json={'to': to, **data})
+
+
+def test_cider_is_drunk_one_at_a_time_and_finishes_itself(client, cider):
+    bag = make_bag(client, cider, quantity=2, size_ml=473)
+    assert (bag['status'], bag['quantity'], bag['quantity_left'], bag['size_ml']) == ('wishlist', 2, 2, 473)
+    drink = f"/api/bags/{bag['id']}/drink"
+    assert client.post(drink).status_code == 400  # not in the house yet
+
+    bag = move(client, bag, 'stocked', at='2026-12-20').json
+    assert bag['received_at'] == '2026-12-20'
+    bag = client.post(drink).json
+    assert (bag['status'], bag['quantity_left'], bag['undo']['to']) == ('stocked', 1, 'stocked')
+    bag = client.post(drink, json={'at': '2026-12-24T20:00'}).json
+    assert (bag['status'], bag['quantity_left'], bag['finished_at']) == ('finished', 0, '2026-12-24')
+    assert client.post(drink).status_code == 400
+
+    undo = f"/api/bags/{bag['id']}/undo"
+    bag = client.post(undo).json
+    assert (bag['status'], bag['quantity_left'], bag['finished_at']) == ('stocked', 1, None)
+    assert client.post(undo).json['quantity_left'] == 2
+
+
+def test_cider_quantity_defaults_and_edits(client, cider):
+    assert make_bag(client, cider)['quantity_left'] == 1
+    bag = make_bag(client, cider, quantity=4)
+    url = f"/api/bags/{bag['id']}"
+    assert client.put(url, json={'quantity': 6}).json['quantity_left'] == 6
+    move(client, bag, 'stocked')
+    client.post(f'{url}/drink')
+
+    # It was a 4-pack after all, with one gone.
+    edited = client.put(url, json={'quantity': 4}).json
+    assert (edited['quantity'], edited['quantity_left'], edited['undo']) == (4, 3, None)
+    assert client.put(url, json={'quantity_left': 2}).json['quantity_left'] == 2
+    for bad in ({'quantity': 0}, {'quantity': 'x'}, {'quantity_left': 9}, {'quantity_left': 0}, {'quantity': 2}):
+        assert client.put(url, json=bad).status_code == 400, bad
+    kept = client.put(url, json={'notes': 'dry'}).json
+    assert (kept['quantity'], kept['quantity_left']) == (4, 2)
+
+
+def test_finished_cider_can_go_back_in_stock(client, cider):
+    bag = make_bag(client, cider, status='stocked')
+    client.post(f"/api/bags/{bag['id']}/drink")
+    bag = move(client, bag, 'stocked').json
+    assert (bag['status'], bag['quantity_left'], bag['finished_at']) == ('stocked', 1, None)
+
+
+def test_whiskey_fill_level(client, whiskey):
+    bag = make_bag(client, whiskey, status='stocked', size_ml=750)
+    assert bag['fill_pct'] is None and bag['quantity'] is None
+    url = f"/api/bags/{bag['id']}"
+    bag = move(client, bag, 'open', at='2026-12-24').json
+    assert (bag['fill_pct'], bag['opened_at']) == (100, '2026-12-24')
+    assert client.put(url, json={'fill_pct': 50}).json['fill_pct'] == 50
+    for bad in (0, 101, 'half'):
+        assert client.put(url, json={'fill_pct': bad}).status_code == 400
+    move(client, bag, 'finished')
+    assert move(client, bag, 'open').json['fill_pct'] == 50
+
+
+def test_each_type_has_its_own_statuses(client, coffee, cider, whiskey):
+    def create(beverage, status):
+        return client.post('/api/bags', json={'beverage_id': beverage, 'status': status}).status_code
+    assert create(cider, 'open') == create(cider, 'frozen') == create(whiskey, 'resting') == 400
+    assert create(coffee, 'stocked') == 400
+    bottle = make_bag(client, whiskey, status='open')
+    assert move(client, bottle, 'frozen').status_code == 400
+    # Doses, portions and single drinks don't apply to a bottle.
+    url = f"/api/bags/{bottle['id']}"
+    assert client.post(f'{url}/draws', json={}).status_code == 400
+    assert client.post(f'{url}/split', json={'portions': [{'weight_g': 64}]}).status_code == 400
+    assert client.post(f'{url}/drink').status_code == 400
+
+
+def test_list_and_counts_by_type(client, other_client, coffee, cider, whiskey):
+    make_bag(client, coffee)
+    make_bag(client, cider)
+    make_bag(client, cider, status='finished')
+    make_bag(other_client, whiskey)
+    assert client.get('/api/bags/counts').get_json() == {'coffee': 1, 'cider': 2}
+    assert len(client.get('/api/bags').get_json()) == 3
+    bags = client.get('/api/bags?type=cider').get_json()
+    assert [b['beverage_type'] for b in bags] == ['cider', 'cider']
+
+
+def test_others_cannot_drink_my_cider(client, other_client, cider):
+    bag = make_bag(client, cider, status='stocked', quantity=4)
+    assert other_client.post(f"/api/bags/{bag['id']}/drink").status_code == 404
+
+
+def test_vendor_discount_covers_whiskey(client, whiskey):
+    client.post('/api/vendor-discounts', json={'vendor': 'Astor', 'percent': 10})
+    bag = make_bag(client, whiskey, vendor='Astor', price=50)
+    assert bag['effective_price'] == 45
+
+
+def test_lookup_for_whiskey(client, coffee, whiskey):
+    page = {
+        'title': 'Ten',
+        'meta': {'og:title': 'Ten', 'og:description': 'Smoky. Origin: Islay. 46% ABV.', 'product:price:amount': '59.99'},
+        'ld': [{'@type': 'Product', 'name': 'Ten', 'brand': 'Ardbeg'}],
+    }
+    body = {'url': 'https://shop.example/ten', 'page': page, 'type': 'whiskey'}
+    data = client.post('/api/scrape', json=body).get_json()
+    assert data['beverage']['details'] == {'abv': 46.0}
+    assert data['bag']['price'] == 59.99 and 'weight_g' not in data['bag']
+    assert data['match']['beverage_id'] == whiskey
+    # The same page looked up as a coffee doesn't match the whiskey.
+    assert client.post('/api/scrape', json={**body, 'type': 'coffee'}).get_json()['match'] is None
+    assert client.post('/api/scrape', json={**body, 'type': 'tea'}).status_code == 400

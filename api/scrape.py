@@ -1,4 +1,4 @@
-"""Best-effort coffee details from a product page URL.
+"""Best-effort beverage details from a product page URL.
 
 Extraction works on a small normalized "page" dict so the same logic serves
 two sources: pages fetched server-side here, and data a bookmarklet / iOS
@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from flask import Blueprint, jsonify, request
 from flask_login import login_required
 
-from .models import Bag, CoffeeDetails
+from .models import BEVERAGE_TYPES, Bag, Beverage
 from .safe_fetch import FetchError, safe_get
 
 scrape_bp = Blueprint('scrape', __name__, url_prefix='/api')
@@ -468,18 +468,38 @@ def _norm(value):
     return re.sub(r'[^a-z0-9]', '', (value or '').lower())
 
 
-def find_match(url, brand, name):
-    """An existing coffee this page is probably for (a reorder)."""
+_ABV = re.compile(r'(?:\babv\b|\balc(?:ohol)?\b)[^\d%\n]{0,20}(\d{1,2}(?:\.\d+)?)\s*%'
+                  r'|(\d{1,2}(?:\.\d+)?)\s*%\s*(?:abv\b|alc\b|alcohol\b)', re.IGNORECASE)
+
+
+def for_other_type(result, page):
+    """Extraction looks for coffee details (origin, bag weight…). For cider and
+    whiskey keep only what's general, plus the ABV if the page states it."""
+    details = {}
+    for text in (result['beverage']['name'], result['beverage']['description'], page.get('text')):
+        if match := _ABV.search(text or ''):
+            details['abv'] = float(match.group(1) or match.group(2))
+            break
+    result['beverage']['details'] = details
+    result['bag'].pop('weight_g', None)
+    result['variants'] = [
+        {**v, 'weight_g': None} for v in result['variants'] if v.get('price') is not None
+    ]
+    return result
+
+
+def find_match(url, brand, name, beverage_type='coffee'):
+    """An existing beverage this page is probably for (a reorder)."""
     if url:
-        # Bags are per user, but the coffee they hold is shared, so anyone's
-        # earlier bag from this URL identifies the coffee.
-        bag = Bag.query.filter(Bag.url == url).order_by(Bag.id.desc()).first()
+        # Bags are per user, but what they hold is shared, so anyone's
+        # earlier bag from this URL identifies it.
+        bag = Bag.query.join(Bag.beverage).filter(Bag.url == url, Beverage.type == beverage_type).order_by(Bag.id.desc()).first()
         if bag:
             return bag.beverage
     if brand and name:
-        for coffee in CoffeeDetails.query.all():
-            if _norm(coffee.brand) == _norm(brand) and _norm(coffee.name) == _norm(name):
-                return coffee
+        for beverage in BEVERAGE_TYPES[beverage_type].query.all():
+            if _norm(beverage.brand) == _norm(brand) and _norm(beverage.name) == _norm(name):
+                return beverage
     return None
 
 
@@ -521,6 +541,10 @@ def scrape():
     if not url and not data.get('page'):
         return jsonify({"message": "A product URL is required."}), 400
 
+    beverage_type = data.get('type') or 'coffee'
+    if beverage_type not in BEVERAGE_TYPES:
+        return jsonify({"message": f"Invalid type: {beverage_type!r}"}), 400
+
     blocked = False
     message = None
     if data.get('page') is not None:
@@ -537,9 +561,11 @@ def scrape():
             return jsonify({"message": str(e)}), 400
 
     result = extract(page)
+    if beverage_type != 'coffee':
+        for_other_type(result, page)
     result['blocked'] = blocked
     result['message'] = message
-    match = find_match(url, result['beverage']['brand'], result['beverage']['name'])
+    match = find_match(url, result['beverage']['brand'], result['beverage']['name'], beverage_type)
     result['match'] = (
         {"beverage_id": match.id, "brand": match.brand, "name": match.name} if match else None
     )

@@ -8,6 +8,7 @@ from .feedback import feedback_bp
 from .imports import import_bp
 from .inventory import inventory_bp
 from .scrape import scrape_bp
+from .sharing import sharing_bp
 from .routes import main_bp
 
 
@@ -30,6 +31,7 @@ def create_app():
     app.register_blueprint(inventory_bp)
     app.register_blueprint(scrape_bp)
     app.register_blueprint(feedback_bp)
+    app.register_blueprint(sharing_bp)
 
     if app.config.get('SSO_ENABLED'):
         init_oidc(app)
