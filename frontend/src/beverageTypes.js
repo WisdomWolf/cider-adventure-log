@@ -5,19 +5,19 @@
 // they're stored as JSON. Coffee roast date lives on the bag (see
 // inventory.js), not on each cup.
 
-// The kind of whiskey; anything else can be typed in.
+// Where a whiskey is from, and what kind it is; anything else can be typed in.
+const WHISKEY_ORIGINS = ["United States", "Scotland", "Ireland", "Canada", "Japan"];
 const WHISKEY_STYLES = [
   "Bourbon",
   "Rye",
-  "Wheat Whiskey",
-  "Tennessee Whiskey",
-  "American Single Malt",
-  "Single Malt Scotch",
-  "Blended Malt Scotch",
-  "Blended Scotch",
-  "Irish",
-  "Japanese",
-  "Canadian",
+  "Wheat",
+  "Corn",
+  "Tennessee",
+  "Single Malt",
+  "Blended Malt",
+  "Single Pot Still",
+  "Single Grain",
+  "Blended",
 ];
 
 // A whiskey can be any number of these.
@@ -37,6 +37,7 @@ export const BEVERAGE_TYPES = {
     detailFields: [
       // Entered and shown as proof, the way bottles are labelled; stored as ABV.
       { key: "proof", label: "Proof", type: "number", stored: "abv", factor: 2, note: (abv) => `${abv}% ABV` },
+      { key: "origin", label: "Origin", type: "text", options: WHISKEY_ORIGINS },
       { key: "style", label: "Style", type: "text", options: WHISKEY_STYLES },
       { key: "age_years", label: "Age (years)", type: "number" },
       { key: "features", label: "Features", type: "text", options: WHISKEY_FEATURES, multiple: true },
@@ -67,6 +68,10 @@ export const BEVERAGE_TYPE_OPTIONS = Object.entries(BEVERAGE_TYPES).map(
 
 const isBlank = (value) => value === null || value === undefined || value === "";
 const round = (n) => Math.round(n * 100) / 100;
+
+// US proof is twice the ABV. Blank stays blank.
+export const abvToProof = (abv) => (isBlank(abv) ? "" : round(abv * 2));
+export const proofToAbv = (proof) => (isBlank(proof) ? null : Number(proof) / 2);
 
 // A beverage's saved details, as the form edits them (e.g. ABV as proof).
 export function detailsToForm(type, details) {

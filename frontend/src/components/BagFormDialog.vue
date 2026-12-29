@@ -206,6 +206,20 @@
             <v-text-field v-model="form.year" label="Year" type="number" min="0" step="1" style="flex: 1;"></v-text-field>
             <v-text-field v-model="form.batch_number" label="Batch number" style="flex: 2;"></v-text-field>
           </div>
+          <!-- A new whiskey's proof is asked for above -->
+          <v-text-field
+            v-if="type === 'whiskey' && !canSetPhoto"
+            v-model="form.proof"
+            label="This bottle's proof"
+            type="number"
+            min="0"
+            max="200"
+            step="any"
+            :hint="proofHint"
+            persistent-hint
+            clearable
+            class="mb-3"
+          ></v-text-field>
           <v-select
             v-if="type === 'whiskey' && currentStatus === 'open'"
             v-model="form.fill_pct"
@@ -266,7 +280,7 @@
 import axios from "@/axios";
 import BeverageEditDialog from "./BeverageEditDialog.vue";
 import DetailField from "./DetailField.vue";
-import { BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm, typeLabel } from "../beverageTypes";
+import { BEVERAGE_TYPES, abvToProof, detailNote, detailsFromForm, detailsToForm, proofToAbv, typeLabel } from "../beverageTypes";
 import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
 import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
 
@@ -321,6 +335,7 @@ function emptyForm() {
     size_ml: "",
     year: "",
     batch_number: "",
+    proof: "",
     quantity: 1,
     quantity_left: "",
     fill_pct: 100,
@@ -398,6 +413,11 @@ export default {
     },
     isEdit() {
       return !!this.bag;
+    },
+    proofHint() {
+      if (this.form.proof) return `${Math.round(proofToAbv(this.form.proof) * 100) / 100}% ABV`;
+      const usual = abvToProof((this.isEdit ? this.editedBeverage : this.presetBeverage)?.details?.abv);
+      return usual ? `Only if it differs from the whiskey's usual ${usual}` : "Only if it differs from the whiskey's usual proof";
     },
     // As it is now, including changes made from this form.
     editedBeverage() {
@@ -591,6 +611,7 @@ export default {
           this.form[key] = this.bag[key] ?? "";
         }
         if (this.type === "whiskey") {
+          this.form.proof = abvToProof(this.bag.abv);
           this.form.fill_pct = FILL_LEVELS.find((l) => l.label === fillLabel(this.bag.fill_pct ?? 100)).pct;
         }
         for (const { key } of TIMESTAMP_FIELDS) {
@@ -710,6 +731,7 @@ export default {
       // How many are left follows how many there are, unless it was changed.
       if (this.isEdit && Number(this.form.quantity_left) === this.bag.quantity_left) delete payload.quantity_left;
       if (this.currentStatus !== "open") delete payload.fill_pct;
+      if (this.type === "whiskey") payload.abv = this.canSetPhoto ? null : proofToAbv(this.form.proof);
       if (!this.showVendor) delete payload.vendor;
       if (this.form.shared_with) payload.shared_with = this.form.shared_with;
       for (const { key } of TIMESTAMP_FIELDS) {

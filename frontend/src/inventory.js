@@ -2,6 +2,8 @@
 // the code and API, whatever it holds: a bag of coffee, some cans or bottles
 // of a cider, or a bottle of whiskey.
 
+import { abvToProof } from "./beverageTypes";
+
 export const DEFAULT_DOSE_G = 16;
 
 export const BAG_STATUSES = {
@@ -101,7 +103,7 @@ export const INVENTORY_TYPES = {
     editTitle: "Edit Bottle",
     // Headings on the edit form: this entry, and what belongs to the beverage.
     thisOne: "This bottle",
-    beverageFields: "Name, photo, proof, style, age…",
+    beverageFields: "Name, photo, proof, origin, style…",
     deleteTitle: "Delete bottle?",
     heading: "Bottles",
     empty: "No bottles yet. Add one to your wishlist or log a bottle you already have.",
@@ -160,10 +162,10 @@ export function packLabel(bag) {
   return size;
 }
 
-// Which release a bottle of whiskey is: "2023 · Batch C923".
+// What sets a bottle of whiskey apart: "2023 · Batch C923 · 133 proof".
 export function releaseLabel(bag) {
   const batch = bag.batch_number || "";
-  return [bag.year, batch && (/^(batch|barrel|lot)\b/i.test(batch) ? batch : `Batch ${batch}`)].filter(Boolean).join(" · ");
+  return [bag.year, batch && (/^(batch|barrel|lot)\b/i.test(batch) ? batch : `Batch ${batch}`), bag.abv && `${abvToProof(bag.abv)} proof`].filter(Boolean).join(" · ");
 }
 
 // "Genure", "Genure and Ben", "Genure, Ben and Sam".

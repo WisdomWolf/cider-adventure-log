@@ -22,7 +22,7 @@ DEFAULT_DOSE_G = 16.0
 
 # Fields the client may set directly when creating or editing a bag.
 _TEXT_FIELDS = ('vendor', 'url', 'notes', 'batch_number')
-_FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g', 'size_ml')
+_FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g', 'size_ml', 'abv')
 _INT_FIELDS = ('rest_days', 'year')
 # Lifecycle dates (day only, like roast_date; the names predate that).
 _LIFECYCLE_FIELDS = (
@@ -86,6 +86,8 @@ def _apply_bag_fields(bag, data):
             setattr(bag, field, _number(data[field], field, float))
     if bag.discount_pct is not None and bag.discount_pct > 100:
         raise BadRequest("discount_pct can't be more than 100.")
+    if bag.abv is not None and bag.abv > 100:
+        raise BadRequest("That's stronger than pure alcohol (200 proof).")
     for field in _INT_FIELDS:
         if field in data:
             setattr(bag, field, _number(data[field], field, int))

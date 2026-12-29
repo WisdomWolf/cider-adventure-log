@@ -182,3 +182,14 @@ def test_year_and_batch_are_per_bottle(client, whiskey):
     b = client.put(f"/api/bags/{b['id']}", json={'year': 2024}).get_json()
     assert b['year'] == 2024 and client.get(f"/api/bags/{a['id']}").get_json()['year'] == 2023
     assert client.put(f"/api/bags/{b['id']}", json={'year': 'soon'}).status_code == 400
+
+
+def test_origin_and_bottle_strength(client, whiskey):
+    url = f'/api/beverages/{whiskey}'
+    client.put(url, data={'brand': 'Ardbeg', 'name': 'Ten', 'origin': 'Scotland', 'abv': '46'})
+    bag = make_bag(client, whiskey, abv=65.55)
+    assert bag['abv'] == 65.55 and make_bag(client, whiskey)['abv'] is None
+    details = client.get(url).get_json()['details']
+    assert details['origin'] == 'Scotland' and details['abv'] == 46
+    assert client.put(f"/api/bags/{bag['id']}", json={'abv': 120}).status_code == 400
+    assert client.put(f"/api/bags/{bag['id']}", json={'abv': None}).get_json()['abv'] is None
