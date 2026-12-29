@@ -96,9 +96,12 @@ export const INVENTORY_TYPES = {
     deleteTitle: "Delete bottle?",
     heading: "Bottles",
     empty: "No bottles yet. Add one to your wishlist or log a bottle you already have.",
+    // Liquor is bought in a store, not ordered, so nothing new goes on order;
+    // the status stays only for bottles that already had it.
     activeStatuses: ["open", "stocked", "ordered", "wishlist"],
+    startStatuses: ["open", "stocked", "wishlist"],
     transitions: {
-      wishlist: ["ordered", "stocked", "open", "cancelled"],
+      wishlist: ["stocked", "open", "cancelled"],
       ordered: ["stocked", "open", "cancelled", "wishlist"],
       stocked: ["open", "finished"],
       open: ["finished"],
@@ -106,8 +109,9 @@ export const INVENTORY_TYPES = {
       cancelled: ["wishlist"],
     },
     // Once open, the main action is setting the level instead.
-    primary: { wishlist: "ordered", ordered: "stocked", stocked: "open", finished: "open", cancelled: "wishlist" },
-    dates: ["ordered_at", "received_at", "opened_at", "finished_at"],
+    primary: { wishlist: "stocked", ordered: "stocked", stocked: "open", finished: "open", cancelled: "wishlist" },
+    dates: ["received_at", "opened_at", "finished_at"],
+    dateLabels: { received_at: "Purchased" },
     sizes: [375, 700, 750, 1000],
     statuses: {
       open: { icon: "mdi-glass-tulip" },
@@ -154,7 +158,8 @@ export function nameList(people) {
 }
 
 // Wording for a transition button, given where the bag is now.
-export function transitionLabel(from, to) {
+export function transitionLabel(from, to, type = "coffee") {
+  if (type === "whiskey" && from === "wishlist" && to === "stocked") return "Purchased";
   if (from === "frozen" && to === "open") return "Thaw & open";
   if (from === "frozen" && to === "resting") return "Thaw to rest";
   if (from === "finished" && to === "open") return "Reopen";

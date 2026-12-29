@@ -55,7 +55,7 @@
               <v-list-item
                 v-if="bag.undo"
                 prepend-icon="mdi-undo"
-                :title="`Undo ${transitionLabel(bag.undo.from, bag.undo.to).toLowerCase()}`"
+                :title="`Undo ${transitionLabel(bag.undo.from, bag.undo.to, type).toLowerCase()}`"
                 :subtitle="`Back to ${statusLabel(bag.undo.from).toLowerCase()}`"
                 @click="$emit('undo', bag)"
               ></v-list-item>
@@ -69,7 +69,7 @@
                 v-for="to in secondaryTransitions"
                 :key="to"
                 :prepend-icon="statusIcon(to)"
-                :title="transitionLabel(bag.status, to)"
+                :title="transitionLabel(bag.status, to, type)"
                 @click="$emit('transition', bag, to)"
               ></v-list-item>
               <v-divider v-if="secondaryTransitions.length"></v-divider>
@@ -179,7 +179,7 @@
         prepend-icon="mdi-undo"
         :loading="busy"
         @click="$emit('undo', bag)"
-      >Undo {{ transitionLabel(bag.undo.from, bag.undo.to).toLowerCase() }}</v-btn>
+      >Undo {{ transitionLabel(bag.undo.from, bag.undo.to, type).toLowerCase() }}</v-btn>
       <v-spacer v-if="bag.undo?.recent"></v-spacer>
       <v-btn
         v-if="bag.url && bag.status === 'wishlist'"
@@ -241,7 +241,7 @@
         :prepend-icon="statusIcon(primaryTransition)"
         :loading="busy"
         @click="$emit('transition', bag, primaryTransition)"
-      >{{ transitionLabel(bag.status, primaryTransition) }}</v-btn>
+      >{{ transitionLabel(bag.status, primaryTransition, type) }}</v-btn>
     </div>
   </v-card>
 </template>
@@ -365,7 +365,7 @@ export default {
         lines.push(until > 0 ? `Ready in ${until} day${until === 1 ? "" : "s"} (${formatShortDate(bag.ready_on)})` : "Rested · ready to open");
       }
       if (bag.status === "ordered" && bag.ordered_at) lines.push(`Ordered ${formatShortDate(bag.ordered_at)}`);
-      if (bag.status === "stocked" && bag.received_at) lines.push(`Since ${formatShortDate(bag.received_at)}`);
+      if (bag.status === "stocked" && bag.received_at) lines.push(`${this.type === "whiskey" ? "Purchased" : "Since"} ${formatShortDate(bag.received_at)}`);
       if (bag.status === "frozen" && bag.frozen_at) {
         lines.push(bag.thawed_at && !bag.opened_at
           ? `Frozen ${formatShortDate(bag.frozen_at)} · thawed ${formatShortDate(bag.thawed_at)} before`

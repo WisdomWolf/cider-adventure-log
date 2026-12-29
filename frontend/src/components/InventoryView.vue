@@ -545,7 +545,7 @@ export default {
       try {
         const { data } = await axios.post(`/api/bags/${bag.id}/transition`, { to, at: nowLocalDatetime() });
         this.replaceBag(data);
-        this.notify(`${this.bagTitle(bag)}: ${transitionLabel(bag.status, to).toLowerCase()}`, {
+        this.notify(`${this.bagTitle(bag)}: ${transitionLabel(bag.status, to, this.type).toLowerCase()}`, {
           undo: data.undo ? () => this.undo(data) : null,
         });
       } catch (error) {
@@ -582,7 +582,7 @@ export default {
     },
     async undo(bag) {
       if (!bag.undo) return;
-      const label = transitionLabel(bag.undo.from, bag.undo.to).toLowerCase();
+      const label = transitionLabel(bag.undo.from, bag.undo.to, this.type).toLowerCase();
       this.busyBagId = bag.id;
       try {
         const { data } = await axios.post(`/api/bags/${bag.id}/undo`);

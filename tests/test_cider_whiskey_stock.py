@@ -138,3 +138,20 @@ def test_lookup_for_whiskey(client, coffee, whiskey):
     # The same page looked up as a coffee doesn't match the whiskey.
     assert client.post('/api/scrape', json={**body, 'type': 'coffee'}).get_json()['match'] is None
     assert client.post('/api/scrape', json={**body, 'type': 'tea'}).status_code == 400
+
+
+def test_whiskey_goes_from_wishlist_to_stock(client, whiskey):
+    bag = make_bag(client, whiskey, status='wishlist')
+    url = f"/api/bags/{bag['id']}/transition"
+    assert client.post(url, json={'to': 'ordered'}).status_code == 400
+    bought = client.post(url, json={'to': 'stocked'}).get_json()
+    assert bought['status'] == 'stocked' and bought['received_at']
+
+
+@pytest.mark.parametrize('text, abv', [
+    ('Bottled at 92 proof.', 46.0), ('Proof: 117.3', 58.65), ('100-proof rye', 50.0),
+    ('45% ABV (90 proof)', 45.0), ('Proofed slowly in 2019', None),
+])
+def test_strength_from_proof(text, abv):
+    from api.scrape import _find_abv
+    assert _find_abv([None, text]) == abv

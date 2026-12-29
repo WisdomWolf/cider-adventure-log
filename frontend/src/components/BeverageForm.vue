@@ -49,6 +49,9 @@
         v-model="newBeverage.details[field.key]"
         :label="field.label"
         :type="field.type === 'number' ? 'number' : 'text'"
+        :hint="detailNote(field, newBeverage.details)"
+        persistent-hint
+        step="any"
         clearable
       ></v-text-field>
     </template>
@@ -101,7 +104,7 @@
   </template>
 
   <script>
-  import { BEVERAGE_TYPE_OPTIONS, BEVERAGE_TYPES } from "../beverageTypes";
+  import { BEVERAGE_TYPE_OPTIONS, BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm } from "../beverageTypes";
 
   export default {
     props: {
@@ -123,10 +126,7 @@
       },
     },
     data() {
-      const details = {};
-      if (this.initialBeverage?.details) {
-        Object.assign(details, this.initialBeverage.details);
-      }
+      const details = detailsToForm(this.initialBeverage?.type, this.initialBeverage?.details);
       return {
         typeOptions: BEVERAGE_TYPE_OPTIONS,
         newBeverage: {
@@ -157,6 +157,7 @@
       },
     },
     methods: {
+      detailNote,
       submitBeverage() {
         const formData = new FormData();
 
@@ -167,10 +168,9 @@
         formData.append("barcode", this.newBeverage.barcode || "");
         formData.append("description", this.newBeverage.description || "");
 
-        for (const field of this.detailFields) {
-          const value = this.newBeverage.details[field.key];
+        for (const [key, value] of Object.entries(detailsFromForm(this.newBeverage.type, this.newBeverage.details))) {
           if (value !== undefined && value !== null) {
-            formData.append(field.key, value);
+            formData.append(key, value);
           }
         }
 

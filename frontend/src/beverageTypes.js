@@ -17,7 +17,8 @@ export const BEVERAGE_TYPES = {
   whiskey: {
     label: "Whiskey",
     detailFields: [
-      { key: "abv", label: "ABV (%)", type: "number" },
+      // Entered and shown as proof, the way bottles are labelled; stored as ABV.
+      { key: "proof", label: "Proof", type: "number", stored: "abv", factor: 2, note: (abv) => `${abv}% ABV` },
       { key: "style", label: "Style", type: "text" },
       { key: "year", label: "Year", type: "number" },
       { key: "batch_number", label: "Batch Number", type: "text" },
@@ -45,6 +46,35 @@ export const BEVERAGE_TYPES = {
 export const BEVERAGE_TYPE_OPTIONS = Object.entries(BEVERAGE_TYPES).map(
   ([value, { label }]) => ({ value, title: label })
 );
+
+const isBlank = (value) => value === null || value === undefined || value === "";
+const round = (n) => Math.round(n * 100) / 100;
+
+// A beverage's saved details, as the form edits them (e.g. ABV as proof).
+export function detailsToForm(type, details) {
+  const form = { ...(details || {}) };
+  for (const { key, stored, factor } of BEVERAGE_TYPES[type]?.detailFields || []) {
+    if (!stored) continue;
+    if (!isBlank(form[stored])) form[key] = round(form[stored] * factor);
+    delete form[stored];
+  }
+  return form;
+}
+
+// The reverse: what the form holds, under the names and units that are saved.
+export function detailsFromForm(type, form) {
+  const details = {};
+  for (const { key, stored, factor } of BEVERAGE_TYPES[type]?.detailFields || []) {
+    const value = form[key];
+    details[stored || key] = stored && !isBlank(value) ? Number(value) / factor : value;
+  }
+  return details;
+}
+
+// The other unit for a converted field, e.g. "46% ABV" while entering proof.
+export function detailNote(field, form) {
+  return field.note && !isBlank(form[field.key]) ? field.note(round(Number(form[field.key]) / field.factor)) : "";
+}
 
 export function typeLabel(type) {
   return BEVERAGE_TYPES[type]?.label || type;

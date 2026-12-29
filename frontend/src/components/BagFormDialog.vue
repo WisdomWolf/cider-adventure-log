@@ -63,7 +63,7 @@
                 rows="2"
                 auto-grow
               ></v-textarea>
-              <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label" :type="field.type" step="any"></v-text-field>
+              <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label" :type="field.type" :hint="detailNote(field, form.newDetails)" persistent-hint step="any"></v-text-field>
             </template>
             <v-text-field v-model="form.newImageUrl" label="Image URL (optional)" clearable></v-text-field>
             <v-textarea v-model="form.newDescription" label="Description (optional)" rows="2" auto-grow></v-textarea>
@@ -100,7 +100,7 @@
           @click="showAllDates = true"
         >More dates</v-btn>
 
-        <v-combobox v-model="form.vendor" :items="vendors" label="Bought from" clearable></v-combobox>
+        <v-combobox v-if="showVendor" v-model="form.vendor" :items="vendors" label="Bought from" clearable></v-combobox>
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
 
         <div class="d-flex ga-3">
@@ -224,7 +224,7 @@
 
 <script>
 import axios from "@/axios";
-import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
+import { BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm, typeLabel } from "../beverageTypes";
 import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
 
 // Dates each status implies the bag has been through (the rest — e.g. a
@@ -329,10 +329,11 @@ export default {
       return INVENTORY_TYPES[this.type];
     },
     typeDates() {
-      return TIMESTAMP_FIELDS.filter(({ key }) => this.config.dates.includes(key));
+      return TIMESTAMP_FIELDS.filter(({ key }) => this.config.dates.includes(key))
+        .map(({ key, label }) => ({ key, label: this.config.dateLabels?.[key] || label }));
     },
     startStatusOptions() {
-      return [...this.config.activeStatuses].reverse().map((value) => ({ value, title: statusInfo(value, this.type).label }));
+      return [...(this.config.startStatuses || this.config.activeStatuses)].reverse().map((value) => ({ value, title: statusInfo(value, this.type).label }));
     },
     fillItems() {
       return FILL_LEVELS.map(({ pct, label }) => ({ value: pct, title: label }));
@@ -354,6 +355,10 @@ export default {
     },
     detailFields() {
       return BEVERAGE_TYPES[this.type].detailFields;
+    },
+    // Whiskey on the wishlist hasn't been bought from anywhere yet.
+    showVendor() {
+      return this.type !== "whiskey" || this.currentStatus !== "wishlist";
     },
     currentStatus() {
       return this.isEdit ? this.bag.status : this.form.status;
@@ -395,7 +400,7 @@ export default {
     autoDiscount() {
       // A bag already bought keeps whatever discount it was saved with.
       if (this.isEdit && this.bag.status !== "wishlist") return null;
-      return matchVendorDiscount(this.vendorDiscounts, this.form);
+      return matchVendorDiscount(this.vendorDiscounts, { url: this.form.url, vendor: this.showVendor || this.isEdit ? this.form.vendor : "" });
     },
     discountHint() {
       const price = Number(this.form.price);
@@ -419,6 +424,7 @@ export default {
     if (this.modelValue) this.reset();
   },
   methods: {
+    detailNote,
     typeLabel,
     formatSize,
     // New entries start out shared with whoever the user shares with by default.
@@ -543,7 +549,7 @@ export default {
         this.beverageMode = "new";
         this.form.newBrand = brand || this.form.newBrand;
         this.form.newName = name || this.form.newName;
-        this.form.newDetails = { ...this.form.newDetails, ...(details || {}) };
+        this.form.newDetails = { ...this.form.newDetails, ...detailsToForm(this.type, details) };
         this.form.newImageUrl = image_url || this.form.newImageUrl;
         this.form.newDescription = description || this.form.newDescription;
       }
@@ -562,7 +568,7 @@ export default {
       data.append("brand", this.form.newBrand.trim());
       data.append("name", this.form.newName.trim());
       data.append("description", this.form.newDescription || "");
-      for (const [key, value] of Object.entries(this.form.newDetails)) {
+      for (const [key, value] of Object.entries(detailsFromForm(this.type, this.form.newDetails))) {
         if (value !== null && value !== undefined && value !== "") data.append(key, value);
       }
       const post = (body) => axios.post("/api/beverages", body, { headers: { "Content-Type": "multipart/form-data" } });
@@ -590,6 +596,7 @@ export default {
       // How many are left follows how many there are, unless it was changed.
       if (this.isEdit && Number(this.form.quantity_left) === this.bag.quantity_left) delete payload.quantity_left;
       if (this.currentStatus !== "open") delete payload.fill_pct;
+      if (!this.showVendor) delete payload.vendor;
       if (this.form.shared_with) payload.shared_with = this.form.shared_with;
       for (const { key } of TIMESTAMP_FIELDS) {
         const value = this.form[key] || null;

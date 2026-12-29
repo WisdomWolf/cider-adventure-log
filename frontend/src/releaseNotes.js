@@ -9,6 +9,7 @@ export const RELEASE_NOTES = [
       "Cider and whiskey now have an inventory and wishlist, like coffee. Count down your cans and bottles of cider, and keep a rough level for open whiskey.",
       "Share your inventory: invite someone in Settings, then choose who each coffee, cider or whiskey is shared with. You can share new items automatically.",
       "Two people can review the same cup of coffee: Log a cup offers any dose from the bag today that you haven't reviewed, whoever made it.",
+      "Whiskey: tap Purchased to move a bottle from your wishlist into your inventory; there's no ordering step any more, and the wishlist doesn't ask where you bought it. Enter strength as proof and the ABV is worked out for you.",
     ],
   },
   {

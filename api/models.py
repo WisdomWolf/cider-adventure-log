@@ -287,8 +287,10 @@ BAG_TRANSITIONS = {
         "cancelled": {"wishlist"},
     },
     # An entry is one bottle, with a rough fill level once it's open.
+    # Bought in a store, so it goes from the wishlist straight into stock;
+    # "ordered" is only a way out for bottles that already have that status.
     "whiskey": {
-        "wishlist": {"ordered", "stocked", "open", "cancelled"},
+        "wishlist": {"stocked", "open", "cancelled"},
         "ordered": {"stocked", "open", "cancelled", "wishlist"},
         "stocked": {"open", "finished"},
         "open": {"finished"},

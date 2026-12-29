@@ -29,7 +29,8 @@
           <div v-if="visibleDetailFields.length" class="mb-3">
             <div v-for="field in visibleDetailFields" :key="field.key" class="text-body-2">
               <span class="text-medium-emphasis">{{ field.label }}:</span>
-              <span class="font-mono font-weight-bold" style="white-space: pre-line;">{{ beverage.details?.[field.key] }}</span>
+              <span class="font-mono font-weight-bold" style="white-space: pre-line;">{{ formDetails[field.key] }}</span>
+              <span v-if="field.note" class="text-medium-emphasis"> ({{ detailNote(field, formDetails) }})</span>
             </div>
           </div>
           <v-rating
@@ -286,7 +287,7 @@
   import BeverageForm from "./BeverageForm.vue";
   import BagFormDialog from "./BagFormDialog.vue";
   import CupDialog from "./CupDialog.vue";
-  import { BEVERAGE_TYPES, typeLabel } from "../beverageTypes";
+  import { BEVERAGE_TYPES, detailNote, detailsToForm, typeLabel } from "../beverageTypes";
   import { INVENTORY_TYPES, daysSince, fillLabel, formatGrams, formatShortDate, packLabel, statusInfo } from "../inventory";
 
   export default {
@@ -340,8 +341,11 @@
       detailFields() {
         return BEVERAGE_TYPES[this.beverage.type]?.detailFields || [];
       },
+      formDetails() {
+        return detailsToForm(this.beverage.type, this.beverage.details);
+      },
       visibleDetailFields() {
-        return this.detailFields.filter((field) => this.hasValue(this.beverage.details?.[field.key]));
+        return this.detailFields.filter((field) => this.hasValue(this.formDetails[field.key]));
       },
       ratingAttributeFields() {
         return BEVERAGE_TYPES[this.beverage.type]?.ratingAttributeFields || [];
@@ -352,6 +356,7 @@
       },
     },
     methods: {
+      detailNote,
       typeLabel,
       formatGrams,
       formatShortDate,

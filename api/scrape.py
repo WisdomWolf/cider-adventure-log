@@ -472,15 +472,25 @@ _ABV = re.compile(r'(?:\babv\b|\balc(?:ohol)?\b)[^\d%\n]{0,20}(\d{1,2}(?:\.\d+)?
                   r'|(\d{1,2}(?:\.\d+)?)\s*%\s*(?:abv\b|alc\b|alcohol\b)', re.IGNORECASE)
 
 
+_PROOF = re.compile(r'(\d{2,3}(?:\.\d+)?)[\s-]*proof\b|\bproof\b\s*:?\s*(\d{2,3}(?:\.\d+)?)', re.IGNORECASE)
+
+
+def _find_abv(texts):
+    """The ABV a page states, or half its (US) proof if it only gives that."""
+    for pattern, divisor in ((_ABV, 1), (_PROOF, 2)):
+        for text in texts:
+            if match := pattern.search(text or ''):
+                abv = float(match.group(1) or match.group(2)) / divisor
+                if abv <= 100:
+                    return abv
+    return None
+
+
 def for_other_type(result, page):
     """Extraction looks for coffee details (origin, bag weight…). For cider and
     whiskey keep only what's general, plus the ABV if the page states it."""
-    details = {}
-    for text in (result['beverage']['name'], result['beverage']['description'], page.get('text')):
-        if match := _ABV.search(text or ''):
-            details['abv'] = float(match.group(1) or match.group(2))
-            break
-    result['beverage']['details'] = details
+    abv = _find_abv((result['beverage']['name'], result['beverage']['description'], page.get('text')))
+    result['beverage']['details'] = {} if abv is None else {'abv': abv}
     result['bag'].pop('weight_g', None)
     result['variants'] = [
         {**v, 'weight_g': None} for v in result['variants'] if v.get('price') is not None
