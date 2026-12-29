@@ -472,3 +472,26 @@ def test_wishlist_order_rejects_bad_input_and_other_users(client, other_client, 
     assert client.put(url, json={'bag_ids': [mine, theirs]}).status_code == 404
     assert _wishlist_ranks(client) == {mine: None}
     assert _wishlist_ranks(other_client) == {theirs: None}
+
+
+def test_lists_do_not_read_photos(client, coffee):
+    """Loading every photo for each list request ran the server out of memory."""
+    from sqlalchemy import event
+    from api.models import Beverage, db
+    client.post('/api/bags', json={'beverage_id': coffee, 'status': 'open', 'weight_g': 340})
+    with client.application.app_context():
+        db.session.get(Beverage, coffee).image = b'\xff\xd8photo'
+        db.session.commit()
+        engine = db.engine
+    seen = []
+
+    def record(conn, cursor, statement, *args):
+        seen.append(statement)
+    event.listen(engine, 'before_cursor_execute', record)
+    try:
+        assert client.get('/api/beverages').status_code == 200
+        assert client.get('/api/bags').get_json()[0]['beverage']['has_image'] is True
+    finally:
+        event.remove(engine, 'before_cursor_execute', record)
+    assert seen and not any('beverage_image' in s for s in seen)
+    assert client.get(f'/api/beverages/{coffee}/image').data == b'\xff\xd8photo'
