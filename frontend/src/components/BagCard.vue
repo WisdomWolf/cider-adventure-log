@@ -17,7 +17,7 @@
       <div class="bag-thumb flex-shrink-0 clickable-row" @click="$emit('view-beverage', bag.beverage_id)">
         <v-img
           v-if="bag.beverage?.has_image"
-          :src="`/api/beverages/${bag.beverage_id}/image`"
+          :src="`/api/beverages/${bag.beverage_id}/image?v=${bag.beverage.image_version}`"
           cover
           width="64"
           height="64"

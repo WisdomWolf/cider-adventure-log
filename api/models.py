@@ -67,7 +67,8 @@ class Beverage(db.Model):
     # Photos are several MB each: only read one when it's actually used, or
     # listing the catalog pulls every photo into memory.
     image = mapped_column(db.LargeBinary, nullable=True, deferred=True)
-    has_image = db.column_property(image.isnot(None))
+    # Its size in bytes, which also tells browsers when a photo was replaced.
+    image_size = db.column_property(func.length(image))
     created_at: Mapped[datetime] = mapped_column(
         insert_default=func.now(),
         default=None,
@@ -563,7 +564,8 @@ class Bag(db.Model):
                 "type": self.beverage.type,
                 "brand": self.beverage.brand,
                 "name": self.beverage.name,
-                "has_image": self.beverage.has_image,
+                "has_image": bool(self.beverage.image_size),
+                "image_version": self.beverage.image_size,
                 **self._rating_summary(),
                 "details": self.beverage.type_details(),
             }

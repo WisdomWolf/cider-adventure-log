@@ -104,6 +104,7 @@
   </template>
 
   <script>
+  import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
   import { BEVERAGE_TYPE_OPTIONS, BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm } from "../beverageTypes";
 
   export default {
@@ -158,7 +159,7 @@
     },
     methods: {
       detailNote,
-      submitBeverage() {
+      async submitBeverage() {
         const formData = new FormData();
 
         // Add beverage details to the form data
@@ -176,7 +177,7 @@
 
         // Add image data based on the selected option
         if (this.imageOption === "upload" && this.uploadedImage) {
-          formData.append("image", this.uploadedImage);
+          formData.append("image", await shrinkPhoto(this.uploadedImage, BEVERAGE_PHOTO_SIDE), "photo.jpg");
         } else if (this.imageOption === "url" && this.newBeverage.image_url) {
           formData.append("image_url", this.newBeverage.image_url);
         }

@@ -65,10 +65,24 @@
               ></v-textarea>
               <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label" :type="field.type" :hint="detailNote(field, form.newDetails)" persistent-hint step="any"></v-text-field>
             </template>
-            <v-text-field v-model="form.newImageUrl" label="Image URL (optional)" clearable></v-text-field>
+            <v-text-field v-if="!photo" v-model="form.newImageUrl" label="Image URL (optional)" clearable></v-text-field>
             <v-textarea v-model="form.newDescription" label="Description (optional)" rows="2" auto-grow></v-textarea>
           </template>
         </template>
+
+        <!-- Belongs to the beverage, so every entry for it shows the same one -->
+        <div v-if="canSetPhoto" class="d-flex align-center ga-3 mb-4">
+          <v-img v-if="photoUrl" :src="photoUrl" cover width="64" height="64" class="rounded flex-grow-0 flex-shrink-0"></v-img>
+          <v-btn
+            size="small"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-camera-outline"
+            :loading="preparingPhoto"
+            @click="$refs.photoInput.click()"
+          >{{ photoUrl ? "Change photo" : "Add photo" }}</v-btn>
+          <input ref="photoInput" type="file" accept="image/*" hidden aria-label="Photo" @change="onPhoto" />
+        </div>
 
         <v-select
           v-if="!isEdit"
@@ -225,6 +239,7 @@
 <script>
 import axios from "@/axios";
 import { BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm, typeLabel } from "../beverageTypes";
+import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
 import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
 
 // Dates each status implies the bag has been through (the rest — e.g. a
@@ -312,6 +327,9 @@ export default {
       // doesn't create the beverage twice.
       createdBeverageId: null,
       imageWarning: false,
+      // A photo picked on this device: { blob, url }.
+      photo: null,
+      preparingPhoto: false,
       lookupUrl: "",
       looking: false,
       lookupNote: null,
@@ -344,6 +362,15 @@ export default {
     },
     isEdit() {
       return !!this.bag;
+    },
+    canSetPhoto() {
+      return this.isEdit || (!this.presetBeverage && this.beverageMode === "new");
+    },
+    photoUrl() {
+      if (this.photo) return this.photo.url;
+      if (!this.isEdit) return this.form.newImageUrl || "";
+      const { has_image, image_version } = this.bag.beverage;
+      return has_image ? `/api/beverages/${this.bag.beverage_id}/image?v=${image_version}` : "";
     },
     beverageItems() {
       return this.beverages
@@ -452,6 +479,26 @@ export default {
     beverageTitle(b) {
       return b ? `${b.brand} — ${b.name}` : "";
     },
+    async onPhoto(event) {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      this.preparingPhoto = true;
+      const blob = await shrinkPhoto(file, BEVERAGE_PHOTO_SIDE);
+      this.clearPhoto();
+      this.photo = { blob, url: URL.createObjectURL(blob) };
+      this.preparingPhoto = false;
+    },
+    clearPhoto() {
+      if (this.photo) URL.revokeObjectURL(this.photo.url);
+      this.photo = null;
+    },
+    async uploadPhoto(beverageId) {
+      const body = new FormData();
+      body.append("image", this.photo.blob, "photo.jpg");
+      await axios.put(`/api/beverages/${beverageId}/image`, body, { headers: { "Content-Type": "multipart/form-data" } });
+      this.clearPhoto();
+    },
     async loadVendorDiscounts() {
       try {
         const { data } = await axios.get("/api/vendor-discounts");
@@ -466,6 +513,7 @@ export default {
       this.saving = false;
       this.createdBeverageId = null;
       this.imageWarning = false;
+      this.clearPhoto();
       this.lookupUrl = "";
       this.lookupNote = null;
       this.variants = [];
@@ -572,7 +620,7 @@ export default {
         if (value !== null && value !== undefined && value !== "") data.append(key, value);
       }
       const post = (body) => axios.post("/api/beverages", body, { headers: { "Content-Type": "multipart/form-data" } });
-      if (this.form.newImageUrl) {
+      if (this.form.newImageUrl && !this.photo) {
         const withImage = new FormData();
         for (const [key, value] of data.entries()) withImage.append(key, value);
         withImage.append("image_url", this.form.newImageUrl);
@@ -624,12 +672,14 @@ export default {
       try {
         let saved;
         if (this.isEdit) {
+          if (this.photo) await this.uploadPhoto(this.bag.beverage_id);
           ({ data: saved } = await axios.put(`/api/bags/${this.bag.id}`, this.bagPayload()));
         } else {
           let beverageId = this.presetBeverage?.id || this.form.beverage_id;
           if (!this.presetBeverage && this.beverageMode === "new") {
             this.createdBeverageId = this.createdBeverageId || (await this.createBeverage());
             beverageId = this.createdBeverageId;
+            if (this.photo) await this.uploadPhoto(beverageId);
           }
           ({ data: saved } = await axios.post("/api/bags", {
             beverage_id: beverageId,

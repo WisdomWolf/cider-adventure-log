@@ -495,3 +495,31 @@ def test_lists_do_not_read_photos(client, coffee):
         event.remove(engine, 'before_cursor_execute', record)
     assert seen and not any('beverage_image' in s for s in seen)
     assert client.get(f'/api/beverages/{coffee}/image').data == b'\xff\xd8photo'
+
+
+def test_replace_photo(client, coffee):
+    import io
+    from PIL import Image
+
+    def photo(size):
+        out = io.BytesIO()
+        Image.new('RGB', (size, size), 'red').save(out, 'JPEG')
+        return out.getvalue()
+
+    def put(data, beverage_id=coffee):
+        return client.put(f'/api/beverages/{beverage_id}/image', data={'image': (io.BytesIO(data), 'photo.jpg')})
+
+    bag = client.post('/api/bags', json={'beverage_id': coffee, 'status': 'open'}).get_json()
+    assert bag['beverage']['has_image'] is False
+    versions = set()
+    for data in (photo(20), photo(400)):
+        assert put(data).status_code == 200
+        beverage = client.get(f"/api/bags/{bag['id']}").get_json()['beverage']
+        assert beverage['has_image'] is True
+        versions.add(beverage['image_version'])
+        assert client.get(f'/api/beverages/{coffee}/image').data == data
+    assert len(versions) == 2  # so browsers fetch the new one
+    assert put(b'<svg onload="x()"/>').status_code == 400
+    assert put(b'').status_code == 400
+    assert put(photo(20), 99999).status_code == 404
+    assert client.get(f'/api/beverages/{coffee}/image').data == photo(400)

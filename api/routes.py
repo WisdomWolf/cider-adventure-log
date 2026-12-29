@@ -1,3 +1,4 @@
+import io
 from datetime import datetime
 
 from flask import Blueprint, Response, jsonify, request
@@ -8,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from .extensions import db
 from .inventory import BadRequest, attach_review_draw
 from .models import BEVERAGE_TYPES, Barcode, Beverage, Rating
-from .safe_fetch import FetchError, fetch_image
+from .safe_fetch import MAX_IMAGE_BYTES, FetchError, fetch_image
 
 main_bp = Blueprint('main', __name__)
 
@@ -98,6 +99,30 @@ def get_beverage_image(beverage_id):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
     return response
+
+
+@main_bp.route('/api/beverages/<int:beverage_id>/image', methods=['PUT'])
+@login_required
+def set_beverage_image(beverage_id):
+    """Replaces just the photo, from an uploaded file."""
+    from PIL import Image
+    beverage = db.session.get(Beverage, beverage_id)
+    if not beverage:
+        return jsonify({"message": "Beverage not found"}), 404
+    file = request.files.get('image')
+    data = file.read(MAX_IMAGE_BYTES + 1) if file else b''
+    if not data:
+        return jsonify({"message": "Choose a photo first."}), 400
+    if len(data) > MAX_IMAGE_BYTES:
+        return jsonify({"message": "That photo is too large."}), 400
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.verify()
+    except Exception:
+        return jsonify({"message": "That file isn't a photo we can read."}), 400
+    beverage.image = data
+    db.session.commit()
+    return jsonify({"message": "Photo updated."})
 
 
 @main_bp.route('/api/ratings/last-attributes', methods=['GET'])
