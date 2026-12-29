@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: ghcr.io/wisdomwolf/cider-adventure-log-api:sha-45327ad
+          image: ghcr.io/wisdomwolf/cider-adventure-log-api:sha-9886a6f
           ports:
             - containerPort: 5000
           env:
