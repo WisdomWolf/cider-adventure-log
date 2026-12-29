@@ -27,6 +27,7 @@
     :type="field.type"
     :hint="hint"
     :persistent-hint="!!hint"
+    :class="{ 'mb-2': hint }"
     step="any"
     clearable
     @update:model-value="$emit('update:modelValue', $event)"
