@@ -11,6 +11,7 @@ export const RELEASE_NOTES = [
       "Two people can review the same cup of coffee: Log a cup offers any dose from the bag today that you haven't reviewed, whoever made it.",
       "Whiskey: tap Purchased to move a bottle from your wishlist into your inventory; there's no ordering step any more, and the wishlist doesn't ask where you bought it. Enter strength as proof and the ABV is worked out for you.",
       "Add or change a photo right from an item's Edit form in your inventory, or while adding a new one.",
+      "Adding to your inventory remembers whether you last chose an existing item or a new one, separately for coffee, cider and whiskey.",
     ],
   },
   {

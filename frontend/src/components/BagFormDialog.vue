@@ -16,7 +16,7 @@
           </div>
         </template>
         <template v-else>
-          <v-btn-toggle v-model="beverageMode" mandatory density="compact" color="primary" variant="outlined" class="mb-3">
+          <v-btn-toggle v-model="beverageMode" mandatory density="compact" color="primary" variant="outlined" class="mb-3" @update:model-value="rememberMode">
             <v-btn value="existing" size="small">Existing {{ config.beverage }}</v-btn>
             <v-btn value="new" size="small">New {{ config.beverage }}</v-btn>
           </v-btn-toggle>
@@ -264,6 +264,9 @@ const TIMESTAMP_FIELDS = [
   { key: "finished_at", label: "Finished" },
 ];
 
+// The last of existing/new the user picked, for each beverage type.
+const modeKey = (type) => `cask-and-cup:add-mode:${type}`;
+
 const BAG_FIELDS = ["vendor", "url", "price", "discount_pct", "notes"];
 const TYPE_FIELDS = {
   coffee: ["weight_g", "roast_date", "rest_days"],
@@ -473,6 +476,21 @@ export default {
       const { shared_with: ids } = this.form;
       this.form.shared_with = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
     },
+    rememberedMode() {
+      try {
+        return localStorage.getItem(modeKey(this.type)) === "new" ? "new" : "existing";
+      } catch (e) {
+        return "existing"; // storage blocked
+      }
+    },
+    // Only for taps on the toggle: a lookup can switch it too.
+    rememberMode(mode) {
+      try {
+        localStorage.setItem(modeKey(this.type), mode);
+      } catch (e) {
+        // Not remembered, but still usable.
+      }
+    },
     required(v) {
       return (v !== null && v !== undefined && String(v).trim() !== "") || "Required";
     },
@@ -519,7 +537,7 @@ export default {
       this.variants = [];
       this.showAllDates = false;
       this.form = emptyForm();
-      this.beverageMode = this.beverages.length ? "existing" : "new";
+      this.beverageMode = this.beverages.length ? this.rememberedMode() : "new";
       if (this.bag) {
         for (const key of [...BAG_FIELDS, ...TYPE_FIELDS[this.type]]) {
           this.form[key] = this.bag[key] ?? "";
