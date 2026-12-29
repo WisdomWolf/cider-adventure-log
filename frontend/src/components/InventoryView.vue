@@ -99,6 +99,7 @@
       :vendors="vendors"
       :auto-lookup="form.autoLookup"
       @saved="onBagSaved"
+      @beverage-saved="refresh"
     />
 
     <CupDialog

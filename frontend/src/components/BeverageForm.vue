@@ -79,6 +79,7 @@
       </template>
     </v-textarea>
 
+      <v-img v-if="photoPreview" :src="photoPreview" height="120" max-width="160" class="rounded mb-3" aria-label="Photo"></v-img>
       <v-radio-group v-model="imageOption" label="Image Source" row>
         <v-radio label="Upload Image" value="upload"></v-radio>
         <v-radio label="Provide Image URL" value="url"></v-radio>
@@ -99,7 +100,7 @@
         clearable
       ></v-text-field>
 
-      <v-btn type="submit" color="primary" class="font-weight-bold mt-2">{{ initialBeverage ? 'Update Beverage' : 'Add Beverage' }}</v-btn>
+      <v-btn type="submit" :loading="saving" color="primary" class="font-weight-bold mt-2">{{ initialBeverage ? 'Update Beverage' : 'Add Beverage' }}</v-btn>
     </form>
   </template>
 
@@ -125,6 +126,10 @@
         type: String,
         default: null,
       },
+      saving: {
+        type: Boolean,
+        default: false,
+      },
     },
     data() {
       const details = detailsToForm(this.initialBeverage?.type, this.initialBeverage?.details);
@@ -141,14 +146,23 @@
         },
         imageOption: "upload", // Default to image upload
         uploadedImage: null, // Holds the uploaded image file
+        pickedUrl: "", // Preview of it
       };
     },
     computed: {
+      photoPreview() {
+        if (this.pickedUrl && this.imageOption === "upload") return this.pickedUrl;
+        return this.initialBeverage?.image ? `data:image/jpeg;base64,${this.initialBeverage.image}` : "";
+      },
       detailFields() {
         return BEVERAGE_TYPES[this.newBeverage.type]?.detailFields || [];
       },
     },
     watch: {
+      uploadedImage(file) {
+        if (this.pickedUrl) URL.revokeObjectURL(this.pickedUrl);
+        this.pickedUrl = file instanceof Blob ? URL.createObjectURL(file) : "";
+      },
       // The form can stay mounted across dialog open/close cycles, so if the
       // active tab changes between opens, re-sync the default for a fresh add.
       defaultType(newType) {
@@ -184,6 +198,9 @@
 
         // Emit the form data to the parent component
         this.$emit("add-beverage", formData);
+
+        // An edit stays filled in, in case saving fails.
+        if (this.initialBeverage) return;
 
         // Reset the form after submission
         this.newBeverage = {

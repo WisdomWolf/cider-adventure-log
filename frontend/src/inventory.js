@@ -31,6 +31,9 @@ export const INVENTORY_TYPES = {
     add: "Add bag",
     addTitle: "Add a Bag",
     editTitle: "Edit Bag",
+    // Headings on the edit form: this entry, and what belongs to the beverage.
+    thisOne: "This bag",
+    beverageFields: "Name, photo, origin, tasting notes…",
     deleteTitle: "Delete bag?",
     heading: "Bags",
     empty: "No bags yet. Add one to your wishlist or log a bag you already have.",
@@ -67,6 +70,9 @@ export const INVENTORY_TYPES = {
     add: "Add cider",
     addTitle: "Add Cider",
     editTitle: "Edit Cider Stock",
+    // Headings on the edit form: this entry, and what belongs to the beverage.
+    thisOne: "This stock",
+    beverageFields: "Name, photo, ABV, style…",
     deleteTitle: "Delete from your stock?",
     heading: "In stock & wishlist",
     empty: "No cider yet. Add one to your wishlist or log what you already have.",
@@ -93,6 +99,9 @@ export const INVENTORY_TYPES = {
     add: "Add bottle",
     addTitle: "Add a Bottle",
     editTitle: "Edit Bottle",
+    // Headings on the edit form: this entry, and what belongs to the beverage.
+    thisOne: "This bottle",
+    beverageFields: "Name, photo, proof, style…",
     deleteTitle: "Delete bottle?",
     heading: "Bottles",
     empty: "No bottles yet. Add one to your wishlist or log a bottle you already have.",

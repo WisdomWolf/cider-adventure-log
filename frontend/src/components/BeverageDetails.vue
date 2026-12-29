@@ -240,27 +240,13 @@
     </v-container>
 
     <!-- Edit Beverage Dialog -->
-    <v-dialog v-model="showEditDialog" max-width="600px">
-      <v-card>
-        <v-card-title class="font-display text-h6 font-weight-bold">
-          Edit Beverage
-        </v-card-title>
-        <v-card-text>
-          <BeverageForm
-            :beverageBrands="beverageBrands"
-            :beverageNames="beverageNames"
-            :initialBeverage="beverage"
-            @add-beverage="handleEditBeverage"
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn variant="text" @click="showEditDialog = false">
-            Cancel
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <BeverageEditDialog
+      v-model="showEditDialog"
+      :beverage-id="beverage.id"
+      :brands="beverageBrands"
+      :names="beverageNames"
+      @saved="$emit('refresh-beverage')"
+    />
 
     <CupDialog
       v-model="showCupDialog"
@@ -284,7 +270,7 @@
 
   <script>
   import axios from "@/axios";
-  import BeverageForm from "./BeverageForm.vue";
+  import BeverageEditDialog from "./BeverageEditDialog.vue";
   import BagFormDialog from "./BagFormDialog.vue";
   import CupDialog from "./CupDialog.vue";
   import { BEVERAGE_TYPES, detailNote, detailsToForm, typeLabel } from "../beverageTypes";
@@ -292,7 +278,7 @@
 
   export default {
     components: {
-      BeverageForm,
+      BeverageEditDialog,
       BagFormDialog,
       CupDialog,
     },
@@ -498,20 +484,6 @@
         this.beverage.barcodes = this.beverage.barcodes.filter((b) => b !== barcode);
       } catch (error) {
         console.error('Error deleting barcode:', error);
-      }
-    },
-    async handleEditBeverage(formData) {
-      try {
-        await axios.put(`/api/beverages/${this.beverage.id}`, formData, {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        });
-        this.$emit("refresh-beverage");
-        this.showEditDialog = false;
-      } catch (error) {
-        this.errorMessage = "Error updating beverage: " + (error.response?.data?.message || error.message);
-        this.errorSnackbar = true;
       }
     },
     },

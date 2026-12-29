@@ -9,10 +9,36 @@
       </v-card-title>
       <v-card-text>
         <!-- The beverage: fixed when editing, pick existing or create new when adding -->
-        <template v-if="isEdit || presetBeverage">
+        <template v-if="isEdit">
+          <div class="beverage-panel d-flex align-center ga-3 pa-3 mb-5">
+            <v-img v-if="photoUrl" :src="photoUrl" cover width="56" height="56" class="rounded flex-grow-0 flex-shrink-0"></v-img>
+            <div class="flex-grow-1" style="min-width: 0;">
+              <div class="text-caption text-medium-emphasis">{{ editedBeverage.brand }}</div>
+              <div class="font-weight-bold">{{ editedBeverage.name }}</div>
+              <v-btn
+                size="small"
+                variant="tonal"
+                color="primary"
+                prepend-icon="mdi-pencil"
+                class="mt-2"
+                @click="editingBeverage = true"
+              >Edit {{ config.beverage }}</v-btn>
+              <div class="text-caption text-medium-emphasis mt-1">{{ config.beverageFields }}</div>
+            </div>
+          </div>
+          <div class="font-display font-weight-bold mb-3">{{ config.thisOne }}</div>
+          <BeverageEditDialog
+            v-model="editingBeverage"
+            :beverage-id="bag.beverage_id"
+            :brands="brands"
+            :names="beverages.map((b) => b.name)"
+            @saved="onBeverageSaved"
+          />
+        </template>
+        <template v-else-if="presetBeverage">
           <div class="mb-4">
             <div class="text-caption text-medium-emphasis">{{ typeLabel(type) }}</div>
-            <div class="font-weight-bold">{{ beverageTitle(isEdit ? bag.beverage : presetBeverage) }}</div>
+            <div class="font-weight-bold">{{ beverageTitle(presetBeverage) }}</div>
           </div>
         </template>
         <template v-else>
@@ -70,7 +96,6 @@
           </template>
         </template>
 
-        <!-- Belongs to the beverage, so every entry for it shows the same one -->
         <div v-if="canSetPhoto" class="d-flex align-center ga-3 mb-4">
           <v-img v-if="photoUrl" :src="photoUrl" cover width="64" height="64" class="rounded flex-grow-0 flex-shrink-0"></v-img>
           <v-btn
@@ -238,6 +263,7 @@
 
 <script>
 import axios from "@/axios";
+import BeverageEditDialog from "./BeverageEditDialog.vue";
 import { BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm, typeLabel } from "../beverageTypes";
 import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
 import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
@@ -303,6 +329,7 @@ function emptyForm() {
 }
 
 export default {
+  components: { BeverageEditDialog },
   props: {
     modelValue: { type: Boolean, default: false },
     // Beverage type this is an inventory entry for.
@@ -319,7 +346,7 @@ export default {
     // `page` is product data a bookmarklet collected in the user's browser.
     autoLookup: { type: Object, default: null },
   },
-  emits: ["update:modelValue", "saved"],
+  emits: ["update:modelValue", "saved", "beverage-saved"],
   data() {
     return {
       form: emptyForm(),
@@ -332,6 +359,8 @@ export default {
       imageWarning: false,
       // A photo picked on this device: { blob, url }.
       photo: null,
+      editingBeverage: false,
+      updatedBeverage: null,
       preparingPhoto: false,
       lookupUrl: "",
       looking: false,
@@ -366,13 +395,17 @@ export default {
     isEdit() {
       return !!this.bag;
     },
+    // As it is now, including changes made from this form.
+    editedBeverage() {
+      return this.updatedBeverage || this.bag.beverage;
+    },
     canSetPhoto() {
-      return this.isEdit || (!this.presetBeverage && this.beverageMode === "new");
+      return !this.isEdit && !this.presetBeverage && this.beverageMode === "new";
     },
     photoUrl() {
       if (this.photo) return this.photo.url;
       if (!this.isEdit) return this.form.newImageUrl || "";
-      const { has_image, image_version } = this.bag.beverage;
+      const { has_image, image_version } = this.editedBeverage;
       return has_image ? `/api/beverages/${this.bag.beverage_id}/image?v=${image_version}` : "";
     },
     beverageItems() {
@@ -497,6 +530,16 @@ export default {
     beverageTitle(b) {
       return b ? `${b.brand} — ${b.name}` : "";
     },
+    // Anything typed for this bag so far stays as it is.
+    async onBeverageSaved() {
+      this.$emit("beverage-saved");
+      try {
+        const { data } = await axios.get(`/api/bags/${this.bag.id}`);
+        this.updatedBeverage = data.beverage;
+      } catch (e) {
+        // The list shows the change even if this form can't.
+      }
+    },
     async onPhoto(event) {
       const file = event.target.files?.[0];
       event.target.value = "";
@@ -532,6 +575,7 @@ export default {
       this.createdBeverageId = null;
       this.imageWarning = false;
       this.clearPhoto();
+      this.updatedBeverage = null;
       this.lookupUrl = "";
       this.lookupNote = null;
       this.variants = [];
@@ -690,7 +734,6 @@ export default {
       try {
         let saved;
         if (this.isEdit) {
-          if (this.photo) await this.uploadPhoto(this.bag.beverage_id);
           ({ data: saved } = await axios.put(`/api/bags/${this.bag.id}`, this.bagPayload()));
         } else {
           let beverageId = this.presetBeverage?.id || this.form.beverage_id;
@@ -718,6 +761,10 @@ export default {
 </script>
 
 <style scoped>
+.beverage-panel {
+  background: rgba(var(--v-theme-primary), 0.06);
+  border-radius: 8px;
+}
 .date-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
