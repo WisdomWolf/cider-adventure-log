@@ -101,7 +101,7 @@ export const INVENTORY_TYPES = {
     editTitle: "Edit Bottle",
     // Headings on the edit form: this entry, and what belongs to the beverage.
     thisOne: "This bottle",
-    beverageFields: "Name, photo, proof, style…",
+    beverageFields: "Name, photo, proof, style, age…",
     deleteTitle: "Delete bottle?",
     heading: "Bottles",
     empty: "No bottles yet. Add one to your wishlist or log a bottle you already have.",
@@ -158,6 +158,12 @@ export function packLabel(bag) {
   const size = formatSize(bag.size_ml);
   if (bag.quantity > 1) return size ? `${bag.quantity} × ${size}` : `${bag.quantity} of them`;
   return size;
+}
+
+// Which release a bottle of whiskey is: "2023 · Batch C923".
+export function releaseLabel(bag) {
+  const batch = bag.batch_number || "";
+  return [bag.year, batch && (/^(batch|barrel|lot)\b/i.test(batch) ? batch : `Batch ${batch}`)].filter(Boolean).join(" · ");
 }
 
 // "Genure", "Genure and Ben", "Genure, Ben and Sam".

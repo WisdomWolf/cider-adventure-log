@@ -29,7 +29,7 @@
           <div v-if="visibleDetailFields.length" class="mb-3">
             <div v-for="field in visibleDetailFields" :key="field.key" class="text-body-2">
               <span class="text-medium-emphasis">{{ field.label }}:</span>
-              <span class="font-mono font-weight-bold" style="white-space: pre-line;">{{ formDetails[field.key] }}</span>
+              <span class="font-mono font-weight-bold" style="white-space: pre-line;">{{ field.multiple ? formDetails[field.key].join(", ") : formDetails[field.key] }}</span>
               <span v-if="field.note" class="text-medium-emphasis"> ({{ detailNote(field, formDetails) }})</span>
             </div>
           </div>
@@ -274,7 +274,7 @@
   import BagFormDialog from "./BagFormDialog.vue";
   import CupDialog from "./CupDialog.vue";
   import { BEVERAGE_TYPES, detailNote, detailsToForm, typeLabel } from "../beverageTypes";
-  import { INVENTORY_TYPES, daysSince, fillLabel, formatGrams, formatShortDate, packLabel, statusInfo } from "../inventory";
+  import { INVENTORY_TYPES, daysSince, fillLabel, formatGrams, formatShortDate, packLabel, releaseLabel, statusInfo } from "../inventory";
 
   export default {
     components: {
@@ -354,7 +354,7 @@
       },
       // "4 × 16 oz · 3 left" for cider, "750 ml · half full" for whiskey.
       stockLine(bag) {
-        const parts = [packLabel(bag)];
+        const parts = [packLabel(bag), releaseLabel(bag)].filter(Boolean);
         if (this.beverage.type === "cider" && bag.status === "stocked") parts.push(`${bag.quantity_left} left`);
         if (this.beverage.type === "whiskey" && bag.status === "open") parts.push(fillLabel(bag.fill_pct ?? 100).toLowerCase());
         return parts.filter(Boolean).join(" · ");

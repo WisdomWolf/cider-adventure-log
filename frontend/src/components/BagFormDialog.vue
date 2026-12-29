@@ -81,16 +81,13 @@
             </div>
             <v-combobox v-model="form.newBrand" :items="brands" :label="config.maker" :rules="[required]"></v-combobox>
             <v-text-field v-model="form.newName" :label="`${typeLabel(type)} name`" :rules="[required]"></v-text-field>
-            <template v-for="field in detailFields" :key="field.key">
-              <v-textarea
-                v-if="field.type === 'textarea'"
-                v-model="form.newDetails[field.key]"
-                :label="field.label"
-                rows="2"
-                auto-grow
-              ></v-textarea>
-              <v-text-field v-else v-model="form.newDetails[field.key]" :label="field.label" :type="field.type" :hint="detailNote(field, form.newDetails)" persistent-hint step="any"></v-text-field>
-            </template>
+            <DetailField
+              v-for="field in detailFields"
+              :key="field.key"
+              v-model="form.newDetails[field.key]"
+              :field="field"
+              :hint="detailNote(field, form.newDetails)"
+            />
             <v-text-field v-if="!photo" v-model="form.newImageUrl" label="Image URL (optional)" clearable></v-text-field>
             <v-textarea v-model="form.newDescription" label="Description (optional)" rows="2" auto-grow></v-textarea>
           </template>
@@ -205,6 +202,10 @@
               @click="form.size_ml = ml"
             >{{ formatSize(ml) }}</v-chip>
           </div>
+          <div v-if="type === 'whiskey'" class="d-flex ga-3">
+            <v-text-field v-model="form.year" label="Year" type="number" min="0" step="1" style="flex: 1;"></v-text-field>
+            <v-text-field v-model="form.batch_number" label="Batch number" style="flex: 2;"></v-text-field>
+          </div>
           <v-select
             v-if="type === 'whiskey' && currentStatus === 'open'"
             v-model="form.fill_pct"
@@ -264,6 +265,7 @@
 <script>
 import axios from "@/axios";
 import BeverageEditDialog from "./BeverageEditDialog.vue";
+import DetailField from "./DetailField.vue";
 import { BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm, typeLabel } from "../beverageTypes";
 import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
 import { BAG_SIZES, FILL_LEVELS, INVENTORY_TYPES, REST_DAY_PRESETS, fillLabel, formatSize, matchVendorDiscount, nameList, statusInfo } from "../inventory";
@@ -297,7 +299,7 @@ const BAG_FIELDS = ["vendor", "url", "price", "discount_pct", "notes"];
 const TYPE_FIELDS = {
   coffee: ["weight_g", "roast_date", "rest_days"],
   cider: ["size_ml", "quantity", "quantity_left"],
-  whiskey: ["size_ml", "fill_pct"],
+  whiskey: ["size_ml", "year", "batch_number", "fill_pct"],
 };
 
 function emptyForm() {
@@ -317,6 +319,8 @@ function emptyForm() {
     roast_date: "",
     rest_days: "",
     size_ml: "",
+    year: "",
+    batch_number: "",
     quantity: 1,
     quantity_left: "",
     fill_pct: 100,
@@ -329,7 +333,7 @@ function emptyForm() {
 }
 
 export default {
-  components: { BeverageEditDialog },
+  components: { BeverageEditDialog, DetailField },
   props: {
     modelValue: { type: Boolean, default: false },
     // Beverage type this is an inventory entry for.

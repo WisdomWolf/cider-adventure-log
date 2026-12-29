@@ -152,6 +152,11 @@ class WhiskeyDetails(Beverage):
     id: Mapped[int] = mapped_column(db.ForeignKey('beverage.id'), primary_key=True)
     abv: Mapped[Optional[float]]
     style: Mapped[Optional[str]]
+    age_years: Mapped[Optional[float]]
+    # E.g. ["Single Barrel", "Cask Strength"].
+    features: Mapped[Optional[list]] = mapped_column(JSON_VARIANT, nullable=True)
+    # Unused: these are per bottle now (see Bag). Kept so the previous image
+    # still works if it has to be rolled back to.
     year: Mapped[Optional[int]]
     batch_number: Mapped[Optional[str]]
 
@@ -161,8 +166,8 @@ class WhiskeyDetails(Beverage):
         return {
             "abv": self.abv,
             "style": self.style,
-            "year": self.year,
-            "batch_number": self.batch_number,
+            "age_years": self.age_years,
+            "features": self.features,
         }
 
 
@@ -397,6 +402,9 @@ class Bag(db.Model):
     weight_g: Mapped[Optional[float]]
     # Cider and whiskey: the size of one can or bottle.
     size_ml: Mapped[Optional[float]]
+    # Whiskey: which release this particular bottle is from.
+    year: Mapped[Optional[int]]
+    batch_number: Mapped[Optional[str]]
     # Cider: how many this entry was for, and how many haven't been drunk.
     quantity: Mapped[Optional[int]]
     quantity_left: Mapped[Optional[int]]
@@ -536,6 +544,8 @@ class Bag(db.Model):
             "effective_price": paid,
             "weight_g": self.weight_g,
             "size_ml": self.size_ml,
+            "year": self.year,
+            "batch_number": self.batch_number,
             "quantity": self.quantity,
             "quantity_left": self.quantity_left,
             "fill_pct": self.fill_pct,

@@ -5,6 +5,24 @@
 // they're stored as JSON. Coffee roast date lives on the bag (see
 // inventory.js), not on each cup.
 
+// The kind of whiskey; anything else can be typed in.
+const WHISKEY_STYLES = [
+  "Bourbon",
+  "Rye",
+  "Wheat Whiskey",
+  "Tennessee Whiskey",
+  "American Single Malt",
+  "Single Malt Scotch",
+  "Blended Malt Scotch",
+  "Blended Scotch",
+  "Irish",
+  "Japanese",
+  "Canadian",
+];
+
+// A whiskey can be any number of these.
+const WHISKEY_FEATURES = ["Bottled-in-Bond", "Single Barrel", "Small Batch", "Cask Strength", "Finished"];
+
 export const BEVERAGE_TYPES = {
   cider: {
     label: "Cider",
@@ -19,9 +37,9 @@ export const BEVERAGE_TYPES = {
     detailFields: [
       // Entered and shown as proof, the way bottles are labelled; stored as ABV.
       { key: "proof", label: "Proof", type: "number", stored: "abv", factor: 2, note: (abv) => `${abv}% ABV` },
-      { key: "style", label: "Style", type: "text" },
-      { key: "year", label: "Year", type: "number" },
-      { key: "batch_number", label: "Batch Number", type: "text" },
+      { key: "style", label: "Style", type: "text", options: WHISKEY_STYLES },
+      { key: "age_years", label: "Age (years)", type: "number" },
+      { key: "features", label: "Features", type: "text", options: WHISKEY_FEATURES, multiple: true },
     ],
     ratingAttributeFields: [],
   },
@@ -66,7 +84,8 @@ export function detailsFromForm(type, form) {
   const details = {};
   for (const { key, stored, factor } of BEVERAGE_TYPES[type]?.detailFields || []) {
     const value = form[key];
-    details[stored || key] = stored && !isBlank(value) ? Number(value) / factor : value;
+    if (Array.isArray(value)) details[key] = JSON.stringify(value);
+    else details[stored || key] = stored && !isBlank(value) ? Number(value) / factor : value;
   }
   return details;
 }

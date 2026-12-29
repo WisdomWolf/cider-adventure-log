@@ -36,25 +36,13 @@
     </v-combobox>
 
     <!-- Type-specific detail fields -->
-    <template v-for="field in detailFields" :key="field.key">
-      <v-textarea
-        v-if="field.type === 'textarea'"
-        v-model="newBeverage.details[field.key]"
-        :label="field.label"
-        rows="3"
-        clearable
-      ></v-textarea>
-      <v-text-field
-        v-else
-        v-model="newBeverage.details[field.key]"
-        :label="field.label"
-        :type="field.type === 'number' ? 'number' : 'text'"
-        :hint="detailNote(field, newBeverage.details)"
-        persistent-hint
-        step="any"
-        clearable
-      ></v-text-field>
-    </template>
+    <DetailField
+      v-for="field in detailFields"
+      :key="field.key"
+      v-model="newBeverage.details[field.key]"
+      :field="field"
+      :hint="detailNote(field, newBeverage.details)"
+    />
 
     <!-- Barcode Text Field -->
     <v-text-field
@@ -108,7 +96,10 @@
   import { BEVERAGE_PHOTO_SIDE, shrinkPhoto } from "../photo";
   import { BEVERAGE_TYPE_OPTIONS, BEVERAGE_TYPES, detailNote, detailsFromForm, detailsToForm } from "../beverageTypes";
 
+  import DetailField from "./DetailField.vue";
+
   export default {
+    components: { DetailField },
     props: {
       beverageNames: {
         type: Array,
@@ -184,8 +175,9 @@
         formData.append("description", this.newBeverage.description || "");
 
         for (const [key, value] of Object.entries(detailsFromForm(this.newBeverage.type, this.newBeverage.details))) {
-          if (value !== undefined && value !== null) {
-            formData.append(key, value);
+          // A cleared field is null, and has to be sent to be cleared.
+          if (value !== undefined) {
+            formData.append(key, value ?? "");
           }
         }
 

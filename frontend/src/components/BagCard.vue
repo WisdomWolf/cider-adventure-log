@@ -126,6 +126,7 @@
           >{{ bag.effective_discount_pct }}% off</v-chip>
           <v-chip v-if="bag.weight_g && preReceipt" size="x-small" variant="tonal">{{ formatGrams(bag.weight_g) }}</v-chip>
           <v-chip v-if="packLabel(bag)" size="x-small" variant="tonal">{{ packLabel(bag) }}</v-chip>
+          <v-chip v-if="releaseLabel(bag)" size="x-small" variant="tonal">{{ releaseLabel(bag) }}</v-chip>
           <v-chip v-if="sharingLabel" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-account-multiple-outline">{{ sharingLabel }}</v-chip>
         </div>
 
@@ -258,6 +259,7 @@ import {
   formatShortDate,
   nameList,
   packLabel,
+  releaseLabel,
   statusInfo,
   transitionLabel,
 } from "../inventory";
@@ -385,6 +387,7 @@ export default {
     transitionLabel,
     formatGrams,
     packLabel,
+    releaseLabel,
     fillLabel,
     async moveByKey(event, where) {
       const handle = event.currentTarget;

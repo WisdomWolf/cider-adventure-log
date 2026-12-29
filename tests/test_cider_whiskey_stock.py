@@ -155,3 +155,30 @@ def test_whiskey_goes_from_wishlist_to_stock(client, whiskey):
 def test_strength_from_proof(text, abv):
     from api.scrape import _find_abv
     assert _find_abv([None, text]) == abv
+
+
+def test_whiskey_age_and_features(client, whiskey):
+    import json
+    url = f'/api/beverages/{whiskey}'
+
+    def save(**fields):
+        assert client.put(url, data={'brand': 'Ardbeg', 'name': 'Ten', **fields}).status_code == 200
+        return client.get(url).get_json()['details']
+
+    details = save(age_years='10', style='Single Malt Scotch',
+                   features=json.dumps(['Cask Strength', ' Small Batch ', 'Cask Strength', '', 3]))
+    assert details['age_years'] == 10 and details['features'] == ['Cask Strength', 'Small Batch']
+    assert save(proof='x')['features'] == ['Cask Strength', 'Small Batch']  # left alone
+    assert save(features='[]', age_years='')['features'] is None
+    assert save(features='oops')['features'] is None
+    assert 'year' not in details and 'batch_number' not in details
+
+
+def test_year_and_batch_are_per_bottle(client, whiskey):
+    a = make_bag(client, whiskey, year='2023', batch_number=' C923 ')
+    b = make_bag(client, whiskey)
+    assert (a['year'], a['batch_number']) == (2023, 'C923')
+    assert (b['year'], b['batch_number']) == (None, None)
+    b = client.put(f"/api/bags/{b['id']}", json={'year': 2024}).get_json()
+    assert b['year'] == 2024 and client.get(f"/api/bags/{a['id']}").get_json()['year'] == 2023
+    assert client.put(f"/api/bags/{b['id']}", json={'year': 'soon'}).status_code == 400

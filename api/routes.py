@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import datetime
 
 from flask import Blueprint, Response, jsonify, request
@@ -52,6 +53,18 @@ def _type_field_types(model_class) -> dict:
     }
 
 
+def _parse_labels(raw):
+    """A JSON list of short texts, tidied; None if empty or malformed."""
+    try:
+        labels = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(labels, list):
+        return None
+    labels = [label.strip() for label in labels if isinstance(label, str) and label.strip()]
+    return list(dict.fromkeys(labels)) or None
+
+
 def _extract_detail_kwargs(model_class, data) -> dict:
     kwargs = {}
     for field, python_type in _type_field_types(model_class).items():
@@ -60,6 +73,9 @@ def _extract_detail_kwargs(model_class, data) -> dict:
         raw = data.get(field)
         if raw is None or raw == '':
             kwargs[field] = None
+            continue
+        if python_type is dict:  # a JSON column, holding a list of labels
+            kwargs[field] = _parse_labels(raw)
             continue
         try:
             kwargs[field] = python_type(raw)

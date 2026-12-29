@@ -10,6 +10,7 @@ export const RELEASE_NOTES = [
       "Share your inventory: invite someone in Settings, then choose who each coffee, cider or whiskey is shared with. You can share new items automatically.",
       "Two people can review the same cup of coffee: Log a cup offers any dose from the bag today that you haven't reviewed, whoever made it.",
       "Whiskey: tap Purchased to move a bottle from your wishlist into your inventory; there's no ordering step any more, and the wishlist doesn't ask where you bought it. Enter strength as proof and the ABV is worked out for you.",
+      "Whiskey has an age, a list of styles to pick from, and features like Single Barrel or Cask Strength. Year and batch number now belong to each bottle.",
       "Editing a bag, cider or bottle now has a button to edit the drink itself: its name, photo and details. You can also add a photo while adding something new.",
       "Adding to your inventory remembers whether you last chose an existing item or a new one, separately for coffee, cider and whiskey.",
     ],

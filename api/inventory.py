@@ -21,9 +21,9 @@ inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
 DEFAULT_DOSE_G = 16.0
 
 # Fields the client may set directly when creating or editing a bag.
-_TEXT_FIELDS = ('vendor', 'url', 'notes')
+_TEXT_FIELDS = ('vendor', 'url', 'notes', 'batch_number')
 _FLOAT_FIELDS = ('price', 'discount_pct', 'weight_g', 'size_ml')
-_INT_FIELDS = ('rest_days',)
+_INT_FIELDS = ('rest_days', 'year')
 # Lifecycle dates (day only, like roast_date; the names predate that).
 _LIFECYCLE_FIELDS = (
     'ordered_at', 'received_at', 'frozen_at', 'thawed_at', 'opened_at', 'finished_at',
