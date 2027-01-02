@@ -114,6 +114,7 @@
           </v-chip>
           <v-chip v-if="bag.vendor" size="x-small" variant="tonal">{{ bag.vendor }}</v-chip>
           <v-chip v-if="bag.pack" size="x-small" variant="tonal" color="cider" prepend-icon="mdi-package-variant" title="Variety pack" @click="$emit('pack', bag)">{{ bag.pack.name }}</v-chip>
+          <v-chip v-else-if="preReceipt && soldIn" size="x-small" variant="tonal" color="cider" prepend-icon="mdi-package-variant">Only in {{ soldIn }}</v-chip>
           <v-chip v-if="bag.price && preReceipt && !bag.pack" size="x-small" variant="tonal">
             <template v-if="bag.effective_discount_pct">
               <span class="text-decoration-line-through text-medium-emphasis mr-1">${{ bag.price.toFixed(2) }}</span>
@@ -315,6 +316,9 @@ export default {
     },
     fillPct() {
       return this.bag.fill_pct ?? 100;
+    },
+    soldIn() {
+      return (this.bag.beverage?.details?.sold_in || []).join(" or ");
     },
     shelfCount() {
       return this.bag.quantity_left - this.bag.quantity_cold;

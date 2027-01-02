@@ -141,11 +141,14 @@ class CiderDetails(Beverage):
     id: Mapped[int] = mapped_column(db.ForeignKey('beverage.id'), primary_key=True)
     abv: Mapped[Optional[float]]
     style: Mapped[Optional[str]]
+    # Names of the variety packs it comes in, if it can't be bought on its own.
+    # (Which pack someone's cans came from is Bag.pack.)
+    sold_in: Mapped[Optional[list]] = mapped_column(JSON_VARIANT, nullable=True)
 
     __mapper_args__ = {"polymorphic_identity": "cider"}
 
     def type_details(self) -> dict:
-        return {"abv": self.abv, "style": self.style}
+        return {"abv": self.abv, "style": self.style, "sold_in": self.sold_in}
 
 
 class WhiskeyDetails(Beverage):

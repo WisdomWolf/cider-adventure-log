@@ -29,6 +29,8 @@ export const BEVERAGE_TYPES = {
     detailFields: [
       { key: "abv", label: "ABV (%)", type: "number" },
       { key: "style", label: "Style", type: "text" },
+      // Variety pack names, for flavors that can't be bought on their own.
+      { key: "sold_in", label: "Only sold in (variety pack)", type: "text", options: [], multiple: true, suggestPacks: true },
     ],
     ratingAttributeFields: [],
   },

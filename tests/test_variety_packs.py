@@ -72,3 +72,35 @@ def test_pack_follows_what_is_shared(client, other_client, flavors):
     assert other_client.put(url, json={'price': 20, 'bag_ids': [theirs['id']]}).status_code == 200
     assert get(client, private)['pack']['price'] == 20
     assert get(client, shared)['pack'] is None
+
+
+def sold_in(client, flavor):
+    return client.get(f'/api/beverages/{flavor}').get_json()['details']['sold_in']
+
+
+def test_flavors_only_sold_in_a_pack(client, flavors):
+    bags = [add(client, f, quantity=3) for f in flavors]
+    ids = [b['id'] for b in bags]
+    body = {'name': 'Mad Chill', 'bag_ids': ids, 'exclusive_beverage_ids': flavors[1:]}
+    pack = client.post('/api/packs', json=body).get_json()
+    url = f"/api/packs/{pack['id']}"
+    assert [sold_in(client, f) for f in flavors] == [None, ['Mad Chill'], ['Mad Chill']]
+    # Renaming the pack carries over, as do other packs the cider comes in.
+    client.put(f'/api/beverages/{flavors[1]}', data={'brand': 'Angry Orchard', 'name': 'Peach', 'sold_in': '["Fall Haul", "Mad Chill"]'})
+    client.put(url, json={'name': 'Chill'})
+    assert [sold_in(client, f) for f in flavors] == [None, ['Fall Haul', 'Chill'], ['Chill']]
+    client.put(url, json={'exclusive_beverage_ids': [flavors[0]]})
+    assert [sold_in(client, f) for f in flavors] == [['Chill'], ['Fall Haul'], None]
+    assert client.put(url, json={'exclusive_beverage_ids': 5}).status_code == 400
+    # It's about the cider, so it outlives the stock.
+    client.delete(url)
+    assert sold_in(client, flavors[0]) == ['Chill']
+
+
+def test_exclusive_from_the_add_form(client, flavors):
+    bag = add(client, flavors[0], new_pack={'name': 'Mad Chill'}, pack_exclusive=True)
+    assert bag['beverage']['details']['sold_in'] == ['Mad Chill']
+    url = f"/api/bags/{bag['id']}"
+    assert client.put(url, json={'notes': 'x'}).get_json()['beverage']['details']['sold_in'] == ['Mad Chill']
+    assert client.put(url, json={'pack_exclusive': False}).get_json()['beverage']['details']['sold_in'] is None
+    assert add(client, flavors[1], pack_exclusive=True)['beverage']['details']['sold_in'] is None

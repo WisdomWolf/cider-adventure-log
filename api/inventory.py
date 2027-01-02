@@ -128,6 +128,14 @@ def _apply_pack(bag, data):
         if data['pack_id'] is not None and not pack:
             raise BadRequest("That variety pack doesn't exist any more.")
         bag.pack = pack
+    if bag.pack and type(data.get('pack_exclusive')) is bool:
+        _set_exclusive(bag.beverage, bag.pack.name, data['pack_exclusive'])
+
+
+def _set_exclusive(cider, pack_name, exclusive, old_name=None):
+    """Records on the cider itself whether it's only sold in this pack."""
+    names = [n for n in cider.sold_in or [] if n not in (pack_name, old_name)]
+    cider.sold_in = names + [pack_name] * exclusive or None
 
 
 def _get_pack(pack_id):
@@ -686,7 +694,9 @@ def attach_review_draw(rating, beverage_id, data, at):
 
 def _save_pack(pack, data):
     """Applies a pack's name, price and ciders. `bag_ids` replaces which of
-    the ciders the user can see are in it; any they can't see stay."""
+    the ciders the user can see are in it; any they can't see stay.
+    `exclusive_beverage_ids` are those of its ciders not sold any other way."""
+    old_name = pack.name
     try:
         with db.session.no_autoflush:
             _pack_fields(pack, data)
@@ -700,6 +710,14 @@ def _save_pack(pack, data):
                 if any(b.beverage.type != 'cider' for b in bags):
                     raise BadRequest("Only ciders can be in a variety pack.")
                 pack.bags = [b for b in pack.bags if not can_access_bag(b)] + bags
+            exclusive = data.get('exclusive_beverage_ids')
+            if exclusive is not None and not isinstance(exclusive, list):
+                raise BadRequest("exclusive_beverage_ids must be a list.")
+            for cider in {b.beverage for b in pack.bags}:
+                if exclusive is not None and any(b.beverage is cider and can_access_bag(b) for b in pack.bags):
+                    _set_exclusive(cider, pack.name, cider.id in exclusive, old_name)
+                elif old_name in (cider.sold_in or []):
+                    _set_exclusive(cider, pack.name, True, old_name)  # renamed
     except BadRequest as e:
         db.session.rollback()
         return _error(str(e))
@@ -736,7 +754,8 @@ def update_pack(pack_id):
 @inventory_bp.route('/packs/<int:pack_id>', methods=['DELETE'])
 @login_required
 def delete_pack(pack_id):
-    """Ungroups the pack; its ciders stay in the inventory."""
+    """Ungroups the pack; its ciders stay in the inventory, and keep any note
+    that they're only sold in it."""
     pack = _get_pack(pack_id)
     if not pack:
         return _error("Variety pack not found", 404)

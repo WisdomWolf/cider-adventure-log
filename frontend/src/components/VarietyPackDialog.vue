@@ -24,7 +24,21 @@
             </v-list-item>
           </template>
         </v-autocomplete>
-        <div class="text-body-2 text-medium-emphasis">{{ summary }}</div>
+        <div class="text-body-2 text-medium-emphasis mb-4">{{ summary }}</div>
+        <template v-if="flavors.length">
+          <div class="text-body-2 font-weight-bold">Which are only sold in this pack?</div>
+          <div class="text-caption text-medium-emphasis mb-1">Leave the rest unticked: you can also buy those on their own.</div>
+          <v-checkbox
+            v-for="flavor in flavors"
+            :key="flavor.id"
+            v-model="form.exclusive"
+            :value="flavor.id"
+            :label="flavor.name"
+            density="compact"
+            color="primary"
+            hide-details
+          ></v-checkbox>
+        </template>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions>
@@ -52,7 +66,7 @@ export default {
   },
   emits: ["update:modelValue", "saved"],
   data() {
-    return { form: { name: "", price: "", bag_ids: [] }, search: "", saving: false, error: "" };
+    return { form: { name: "", price: "", bag_ids: [], exclusive: [] }, search: "", saving: false, error: "" };
   },
   computed: {
     items() {
@@ -71,8 +85,15 @@ export default {
         }))
         .sort((a, b) => a.title.localeCompare(b.title));
     },
+    chosen() {
+      return this.bags.filter((b) => this.form.bag_ids.includes(b.id));
+    },
+    // The ciders themselves, once each.
+    flavors() {
+      return [...new Map(this.chosen.map((b) => [b.beverage_id, b.beverage])).values()].sort((a, b) => a.name.localeCompare(b.name));
+    },
     summary() {
-      const count = this.bags.filter((b) => this.form.bag_ids.includes(b.id)).reduce((sum, b) => sum + (b.quantity || 0), 0);
+      const count = this.chosen.reduce((sum, b) => sum + (b.quantity || 0), 0);
       const price = Number(this.form.price);
       const each = price > 0 && count ? ` · $${(price / count).toFixed(2)} each` : "";
       return `${count} in the pack${each}`;
@@ -88,6 +109,7 @@ export default {
         name: pack?.name || "",
         price: pack?.price ?? "",
         bag_ids: pack ? this.bags.filter((b) => b.pack?.id === pack.id).map((b) => b.id) : [this.bag.id],
+        exclusive: pack ? this.bags.filter((b) => b.beverage.details?.sold_in?.includes(pack.name)).map((b) => b.beverage_id) : [],
       };
     },
   },
@@ -109,8 +131,8 @@ export default {
       }
     },
     save() {
-      const { name, price, bag_ids } = this.form;
-      const body = { name, price: price === "" ? null : price, bag_ids };
+      const { name, price, bag_ids, exclusive } = this.form;
+      const body = { name, price: price === "" ? null : price, bag_ids, exclusive_beverage_ids: exclusive };
       const { pack } = this.bag;
       return this.send(() => (pack ? axios.put(`/api/packs/${pack.id}`, body) : axios.post("/api/packs", body)), `Saved ${name}`);
     },

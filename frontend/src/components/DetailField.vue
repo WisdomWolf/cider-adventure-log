@@ -12,7 +12,7 @@
   <v-combobox
     v-else-if="field.options"
     :model-value="modelValue"
-    :items="field.options"
+    :items="options"
     :label="field.label"
     :multiple="field.multiple"
     :chips="field.multiple"
@@ -35,6 +35,8 @@
 </template>
 
 <script>
+import axios from "@/axios";
+
 // One of a beverage type's detailFields (see beverageTypes.js).
 export default {
   props: {
@@ -43,12 +45,29 @@ export default {
     hint: { type: String, default: "" },
   },
   emits: ["update:modelValue"],
+  data() {
+    return { packNames: [] };
+  },
+  computed: {
+    options() {
+      return [...this.field.options, ...this.packNames];
+    },
+  },
+  async mounted() {
+    if (!this.field.suggestPacks) return;
+    try {
+      const { data } = await axios.get("/api/packs");
+      this.packNames = [...new Set(data.map((p) => p.name))];
+    } catch (e) {
+      // No suggestions; names can still be typed.
+    }
+  },
   methods: {
     // Typing "bourbon" means the "Bourbon" on the list.
     tidy(value) {
       const match = (text) => {
         const typed = String(text).trim();
-        return this.field.options.find((o) => o.toLowerCase() === typed.toLowerCase()) || typed;
+        return this.options.find((o) => o.toLowerCase() === typed.toLowerCase()) || typed;
       };
       if (Array.isArray(value)) return [...new Set(value.map(match).filter(Boolean))];
       return value ? match(value) : value;

@@ -145,7 +145,18 @@
             <v-text-field v-model="form.newPackName" label="Pack name" placeholder="Mad Chill Variety Pack" style="flex: 2;"></v-text-field>
             <v-text-field v-model="form.newPackPrice" label="Pack price ($)" type="number" step="0.01" min="0" style="flex: 1;"></v-text-field>
           </div>
-          <div v-if="packHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ packHint }}</div>
+          <div v-if="packHint" class="text-caption text-medium-emphasis mt-n3 mb-2">{{ packHint }}</div>
+          <v-checkbox
+            v-if="inPack"
+            :model-value="packExclusive"
+            label="Only sold in this pack"
+            hint="Leave unticked if you can also buy this flavor on its own."
+            persistent-hint
+            density="compact"
+            color="primary"
+            class="mb-4"
+            @update:model-value="form.packExclusive = $event"
+          ></v-checkbox>
         </template>
 
         <div v-if="!inPack" class="d-flex ga-3">
@@ -351,6 +362,8 @@ function emptyForm() {
     pack: "none",
     newPackName: "",
     newPackPrice: "",
+    // Whether the cider is only sold in that pack; null until changed here.
+    packExclusive: null,
     fill_pct: 100,
     notes: "",
     // Ids of the people it's shared with; null until loaded, and when it's
@@ -437,6 +450,13 @@ export default {
         { value: "new", title: "New variety pack…" },
       ];
     },
+    packExclusive() {
+      if (this.form.packExclusive !== null) return this.form.packExclusive;
+      const pack = this.packs.find((p) => p.id === this.form.pack);
+      const existing = this.beverageMode === "existing" && this.beverages.find((b) => b.id === this.form.beverage_id);
+      const cider = this.isEdit ? this.editedBeverage : this.presetBeverage || existing;
+      return Boolean(pack && cider?.details?.sold_in?.includes(pack.name));
+    },
     packHint() {
       if (this.form.pack === "new") return "The price covers the whole pack. Add its other flavors to the same pack.";
       const pack = this.packs.find((p) => p.id === this.form.pack);
@@ -473,7 +493,8 @@ export default {
       return [...new Set(this.beverages.map((c) => c.brand))].sort();
     },
     detailFields() {
-      return BEVERAGE_TYPES[this.type].detailFields;
+      // Which pack it's only sold in is asked along with the pack.
+      return BEVERAGE_TYPES[this.type].detailFields.filter((f) => !f.suggestPacks);
     },
     // Whiskey on the wishlist hasn't been bought from anywhere yet.
     showVendor() {
@@ -776,6 +797,7 @@ export default {
       if (this.type === "cider") {
         if (this.form.pack === "new") payload.new_pack = { name: this.form.newPackName, price: this.form.newPackPrice || null };
         else payload.pack_id = this.form.pack === "none" ? null : this.form.pack;
+        if (this.inPack && this.form.packExclusive !== null) payload.pack_exclusive = this.form.packExclusive;
       }
       if (this.currentStatus !== "open") delete payload.fill_pct;
       if (this.type === "whiskey") payload.abv = this.canSetPhoto ? null : proofToAbv(this.form.proof);
