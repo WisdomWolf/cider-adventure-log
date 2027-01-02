@@ -55,7 +55,7 @@
               <v-list-item
                 v-if="bag.undo"
                 prepend-icon="mdi-undo"
-                :title="`Undo ${transitionLabel(bag.undo.from, bag.undo.to, type).toLowerCase()}`"
+                :title="`Undo ${undoLabel}`"
                 :subtitle="`Back to ${statusLabel(bag.undo.from).toLowerCase()}`"
                 @click="$emit('undo', bag)"
               ></v-list-item>
@@ -65,11 +65,14 @@
                 <v-list-item prepend-icon="mdi-arrow-collapse-down" title="Move to bottom" @click="$emit('move', bag, 'bottom')"></v-list-item>
                 <v-divider></v-divider>
               </template>
+              <v-list-item v-if="type === 'cider' && section === 'stocked'" :prepend-icon="config.icon" title="Drink one" @click="$emit('drink', bag, false)"></v-list-item>
+              <v-list-item v-if="type === 'cider' && section === 'stocked' && shelfCount > 1" prepend-icon="mdi-fridge-outline" :title="`Add all ${shelfCount} to fridge`" @click="$emit('fridge', bag, shelfCount)"></v-list-item>
+              <v-list-item v-if="section === 'fridge'" prepend-icon="mdi-fridge-off-outline" :title="bag.quantity_cold > 1 ? 'Take one out of fridge' : 'Take out of fridge'" @click="$emit('fridge', bag, -1)"></v-list-item>
               <v-list-item
                 v-for="to in secondaryTransitions"
                 :key="to"
                 :prepend-icon="statusIcon(to)"
-                :title="transitionLabel(bag.status, to, type)"
+                :title="transitionLabel(bag.status, to, type) + (inBoth ? ` (all ${bag.quantity_left})` : '')"
                 @click="$emit('transition', bag, to)"
               ></v-list-item>
               <v-divider v-if="secondaryTransitions.length"></v-divider>
@@ -137,10 +140,14 @@
         </div>
 
         <div v-if="type === 'cider' && bag.status === 'stocked'" class="mt-2">
-          <v-progress-linear v-if="bag.quantity > 1" :model-value="(bag.quantity_left / bag.quantity) * 100" color="cider" height="6" rounded></v-progress-linear>
+          <v-progress-linear v-if="bag.quantity > 1" :model-value="(countHere / bag.quantity) * 100" color="cider" height="6" rounded></v-progress-linear>
           <div class="text-caption mt-1">
-            <span class="font-mono font-weight-bold">{{ bag.quantity_left }}</span>
-            <span class="text-medium-emphasis"> left<template v-if="bag.quantity > 1"> of {{ bag.quantity }}</template></span>
+            <span class="font-mono font-weight-bold">{{ countHere }}</span>
+            <span class="text-medium-emphasis">
+              <template v-if="section === 'fridge'"> cold<template v-if="inBoth"> · {{ shelfCount }} more in stock</template></template>
+              <template v-else-if="inBoth"> in stock · {{ bag.quantity_cold }} more in the fridge</template>
+              <template v-else> left<template v-if="bag.quantity > 1"> of {{ bag.quantity }}</template></template>
+            </span>
           </div>
         </div>
         <div v-if="type === 'whiskey' && bag.status === 'open'" class="mt-2">
@@ -174,14 +181,14 @@
 
     <div class="d-flex flex-wrap justify-end ga-2 mt-2">
       <v-btn
-        v-if="bag.undo?.recent"
+        v-if="showRecentUndo"
         variant="outlined"
         size="small"
         prepend-icon="mdi-undo"
         :loading="busy"
         @click="$emit('undo', bag)"
-      >Undo {{ transitionLabel(bag.undo.from, bag.undo.to, type).toLowerCase() }}</v-btn>
-      <v-spacer v-if="bag.undo?.recent"></v-spacer>
+      >Undo {{ undoLabel }}</v-btn>
+      <v-spacer v-if="showRecentUndo"></v-spacer>
       <v-btn
         v-if="bag.url && bag.status === 'wishlist'"
         :href="bag.url"
@@ -193,14 +200,23 @@
         prepend-icon="mdi-cart-outline"
       >Buy{{ bag.vendor ? ` at ${bag.vendor}` : "" }}</v-btn>
       <v-btn
-        v-if="type === 'cider' && bag.status === 'stocked'"
+        v-if="section === 'fridge'"
         variant="flat"
         color="primary"
         size="small"
         :prepend-icon="config.icon"
         :loading="busy"
-        @click="$emit('drink', bag)"
+        @click="$emit('drink', bag, true)"
       >Drink one</v-btn>
+      <v-btn
+        v-if="type === 'cider' && section === 'stocked'"
+        variant="flat"
+        color="primary"
+        size="small"
+        prepend-icon="mdi-fridge-outline"
+        :loading="busy"
+        @click="$emit('fridge', bag, 1)"
+      >Add to fridge</v-btn>
       <v-menu v-if="type === 'whiskey' && bag.status === 'open'" location="top end">
         <template #activator="{ props }">
           <v-btn v-bind="props" variant="tonal" color="whiskey" size="small" prepend-icon="mdi-gauge" :loading="busy">Set level</v-btn>
@@ -272,10 +288,12 @@ export default {
     groupCount: { type: Number, default: 1 },
     // { index, of } when this portion is shown on its own from an expanded group.
     portion: { type: Object, default: null },
+    // The part of the inventory this card is in: a status, or "fridge".
+    section: { type: String, default: "" },
     // Shows the drag handle and "move" menu items.
     reorderable: { type: Boolean, default: false },
   },
-  emits: ["drink", "fill", "move", "toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  emits: ["drink", "fridge", "fill", "move", "toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
     return { doseG: DEFAULT_DOSE_G, fillLevels: FILL_LEVELS, now: Date.now() };
   },
@@ -295,6 +313,24 @@ export default {
     },
     fillPct() {
       return this.bag.fill_pct ?? 100;
+    },
+    shelfCount() {
+      return this.bag.quantity_left - this.bag.quantity_cold;
+    },
+    countHere() {
+      return this.section === "fridge" ? this.bag.quantity_cold : this.shelfCount;
+    },
+    // Some in the fridge and some not, so there's a card for each.
+    inBoth() {
+      return this.type === "cider" && this.bag.quantity_cold > 0 && this.shelfCount > 0;
+    },
+    undoLabel() {
+      const { from, to, action } = this.bag.undo;
+      return transitionLabel(from, to, this.type, action).toLowerCase();
+    },
+    // With two cards, the button is on one of them (both have it in the menu).
+    showRecentUndo() {
+      return Boolean(this.bag.undo?.recent && !(this.inBoth && this.section === "stocked"));
     },
     sharingLabel() {
       if (!this.bag.is_mine) return `From ${this.bag.owner?.name}`;
@@ -367,7 +403,7 @@ export default {
         lines.push(until > 0 ? `Ready in ${until} day${until === 1 ? "" : "s"} (${formatShortDate(bag.ready_on)})` : "Rested · ready to open");
       }
       if (bag.status === "ordered" && bag.ordered_at) lines.push(`Ordered ${formatShortDate(bag.ordered_at)}`);
-      if (bag.status === "stocked" && bag.received_at) lines.push(`${this.type === "whiskey" ? "Purchased" : "Since"} ${formatShortDate(bag.received_at)}`);
+      if (bag.status === "stocked" && bag.received_at) lines.push(`Purchased ${formatShortDate(bag.received_at)}`);
       if (bag.status === "frozen" && bag.frozen_at) {
         lines.push(bag.thawed_at && !bag.opened_at
           ? `Frozen ${formatShortDate(bag.frozen_at)} · thawed ${formatShortDate(bag.thawed_at)} before`

@@ -287,8 +287,10 @@ BAG_TRANSITIONS = {
         "cancelled": {"wishlist"},
     },
     # An entry is a number of identical cans or bottles, drunk one at a time.
+    # While stocked, some or all of them may be in the fridge (quantity_cold).
+    # "ordered" is only a way out for entries that already have that status.
     "cider": {
-        "wishlist": {"ordered", "stocked", "cancelled"},
+        "wishlist": {"stocked", "cancelled"},
         "ordered": {"stocked", "cancelled", "wishlist"},
         "stocked": {"finished"},
         "finished": {"stocked"},
@@ -412,6 +414,8 @@ class Bag(db.Model):
     # Cider: how many this entry was for, and how many haven't been drunk.
     quantity: Mapped[Optional[int]]
     quantity_left: Mapped[Optional[int]]
+    # Cider: how many of those left are in the fridge. Read it through `cold`.
+    quantity_cold: Mapped[Optional[int]]
     # Whiskey: roughly how full the bottle is, once open.
     fill_pct: Mapped[Optional[int]]
     roast_date: Mapped[Optional[date]]
@@ -464,6 +468,11 @@ class Bag(db.Model):
         return max(self.weight_g - self.used_g - self.split_g, 0)
 
     @property
+    def cold(self) -> int:
+        """Cans or bottles in the fridge, ready to drink."""
+        return min(self.quantity_cold or 0, self.quantity_left or 0) if self.status == 'stocked' else 0
+
+    @property
     def ready_on(self) -> Optional[date]:
         if self.roast_date and self.rest_days is not None:
             return self.roast_date + timedelta(days=self.rest_days)
@@ -507,7 +516,10 @@ class Bag(db.Model):
                 recent = datetime.utcnow() - datetime.fromisoformat(step['at']) < timedelta(hours=UNDO_RECENT_HOURS)
             except ValueError:
                 pass
-        return {"from": step.get('from'), "to": step.get('to'), "recent": recent}
+        undo = {"from": step.get('from'), "to": step.get('to'), "recent": recent}
+        if step.get('action'):
+            undo["action"] = step['action']
+        return undo
 
     def _rating_summary(self) -> dict:
         """The coffee's average score, over the viewer's own ratings or
@@ -553,6 +565,7 @@ class Bag(db.Model):
             "batch_number": self.batch_number,
             "quantity": self.quantity,
             "quantity_left": self.quantity_left,
+            "quantity_cold": self.cold,
             "fill_pct": self.fill_pct,
             "used_g": self.used_g,
             "split_g": self.split_g,

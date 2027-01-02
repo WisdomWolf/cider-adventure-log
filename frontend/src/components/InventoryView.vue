@@ -35,6 +35,7 @@
         <v-col v-for="{ bag, count, groupKey, portion } in section.cards" :key="bag.id" cols="12" md="6">
           <BagCard
             :bag="bag"
+            :section="section.status"
             :group-count="count"
             :portion="portion"
             :reorderable="section.status === 'wishlist' && section.count > 1 && !filtering"
@@ -45,6 +46,7 @@
             @transition="transition"
             @draw="quickDraw"
             @drink="drink"
+            @fridge="moveToFridge"
             @fill="setFill"
             @log-cup="openCup"
             @custom-dose="openDose"
@@ -224,6 +226,7 @@ import {
   INVENTORY_TYPES,
   fillLabel,
   formatGrams,
+  inSection,
   nameList,
   nowLocalDatetime,
   statusInfo,
@@ -323,7 +326,7 @@ export default {
     },
     activeSections() {
       return this.config.activeStatuses.map((status) => {
-        const bags = this.sortedBags(this.visibleBags.filter((b) => b.status === status), status);
+        const bags = this.sortedBags(this.visibleBags.filter((b) => inSection(b, status)), status);
         return { status, ...statusInfo(status, this.type), count: bags.length, cards: this.groupPortions(bags) };
       }).filter((section) => section.count);
     },
@@ -341,14 +344,15 @@ export default {
         .reduce((sum, b) => sum + (b.remaining_g || 0), 0);
     },
     summary() {
-      const counts = this.config.activeStatuses.map((s) => [s, this.visibleBags.filter((b) => b.status === s).length])
+      const counts = this.config.activeStatuses.map((s) => [s, this.visibleBags.filter((b) => inSection(b, s)).length])
         .filter(([, n]) => n)
         .map(([s, n]) => `${n} ${statusInfo(s, this.type).label.toLowerCase()}`);
       if (!counts.length) return "";
       const line = counts.join(" · ");
       if (this.type === "coffee") return `${line} — ${formatGrams(this.onHandGrams)} on hand`;
-      const left = this.visibleBags.filter((b) => b.status === "stocked").reduce((sum, b) => sum + (b.quantity_left || 0), 0);
-      return this.type === "cider" && left ? `${line} — ${left} to drink` : line;
+      const stocked = this.visibleBags.filter((b) => b.status === "stocked");
+      const total = (field) => stocked.reduce((sum, b) => sum + (b[field] || 0), 0);
+      return this.type === "cider" && stocked.length ? `${line} — ${total("quantity_cold")} of ${total("quantity_left")} cold` : line;
     },
     vendors() {
       return [...new Set(this.bags.map((b) => b.vendor).filter(Boolean))].sort();
@@ -473,6 +477,7 @@ export default {
         frozen: (b) => b.frozen_at,
         ordered: (b) => b.ordered_at,
         stocked: (b) => b.received_at,
+        fridge: (b) => b.received_at,
       }[status];
       // Oldest first, to use those first.
       return [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
@@ -555,16 +560,31 @@ export default {
         this.busyBagId = null;
       }
     },
-    async drink(bag) {
+    async drink(bag, cold) {
       this.busyBagId = bag.id;
       try {
-        const { data } = await axios.post(`/api/bags/${bag.id}/drink`, { at: nowLocalDatetime() });
+        const { data } = await axios.post(`/api/bags/${bag.id}/drink`, { at: nowLocalDatetime(), cold });
         this.replaceBag(data);
         const left = data.quantity_left ? `${data.quantity_left} left` : "that was the last one";
         this.notify(`Enjoy the ${bag.beverage.name} · ${left}`, { undo: () => this.undo(data) });
       } catch (error) {
         this.notify(error.response?.data?.message || error.message, { error: true });
         await this.refresh(); // someone it's shared with may have had the last one
+      } finally {
+        this.busyBagId = null;
+      }
+    },
+    // Takes them out if `count` is negative.
+    async moveToFridge(bag, count) {
+      this.busyBagId = bag.id;
+      try {
+        const { data } = await axios.post(`/api/bags/${bag.id}/fridge`, { count });
+        this.replaceBag(data);
+        const what = `${bag.quantity_left > 1 ? `${Math.abs(count)} × ` : ""}${bag.beverage.name}`;
+        this.notify(count > 0 ? `${what} added to the fridge` : `${what} taken out of the fridge`, { undo: () => this.undo(data) });
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+        await this.refresh(); // someone it's shared with may have changed it
       } finally {
         this.busyBagId = null;
       }
@@ -583,7 +603,7 @@ export default {
     },
     async undo(bag) {
       if (!bag.undo) return;
-      const label = transitionLabel(bag.undo.from, bag.undo.to, this.type).toLowerCase();
+      const label = transitionLabel(bag.undo.from, bag.undo.to, this.type, bag.undo.action).toLowerCase();
       this.busyBagId = bag.id;
       try {
         const { data } = await axios.post(`/api/bags/${bag.id}/undo`);

@@ -355,7 +355,7 @@
       // "4 × 16 oz · 3 left" for cider, "750 ml · half full" for whiskey.
       stockLine(bag) {
         const parts = [packLabel(bag), releaseLabel(bag)].filter(Boolean);
-        if (this.beverage.type === "cider" && bag.status === "stocked") parts.push(`${bag.quantity_left} left`);
+        if (this.beverage.type === "cider" && bag.status === "stocked") parts.push(`${bag.quantity_left} left`, bag.quantity_cold && `${bag.quantity_cold} in the fridge`);
         if (this.beverage.type === "whiskey" && bag.status === "open") parts.push(fillLabel(bag.fill_pct ?? 100).toLowerCase());
         return parts.filter(Boolean).join(" · ");
       },

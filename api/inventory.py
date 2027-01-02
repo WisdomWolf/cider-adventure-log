@@ -126,6 +126,8 @@ def _apply_quantity(bag, data):
     if before[0] is not None and before != (bag.quantity, bag.quantity_left):
         # Undoing an earlier drink would bring back the old count.
         bag.undo_stack = None
+        if bag.quantity_cold:
+            bag.quantity_cold = min(bag.quantity_cold, bag.quantity_left)
 
 
 def _stamp_transition(bag, to, at):
@@ -134,6 +136,8 @@ def _stamp_transition(bag, to, at):
     stamps received_at, as does stocked; leaving the freezer stamps thawed_at."""
     at = _day(at)
     from_status = bag.status
+    if from_status == 'stocked':
+        bag.quantity_cold = None
     if from_status == 'wishlist' and to != 'cancelled':
         bag.lock_discount()
     if to == 'ordered':
@@ -158,7 +162,7 @@ def _stamp_transition(bag, to, at):
 
 
 # Fields a status change can touch, and so what undo puts back.
-_UNDO_FIELDS = _LIFECYCLE_FIELDS + ('discount_pct', 'quantity_left', 'fill_pct')
+_UNDO_FIELDS = _LIFECYCLE_FIELDS + ('discount_pct', 'quantity_left', 'quantity_cold', 'fill_pct')
 _UNDO_DEPTH = 10
 
 
@@ -166,19 +170,20 @@ def _undo_value(value):
     return value.isoformat() if isinstance(value, date) else value
 
 
-def _transition_with_undo(bag, to, at, drink=False):
+def _transition_with_undo(bag, to, at, action=None, **counts):
     """Changes status and remembers what it changed so undo can reverse it.
-    `drink` also takes one off a cider entry (whose status may stay the same)."""
+    `counts` are new values for a cider entry's counts, whose status may stay
+    the same; `action` says what that was, to name it when undoing."""
     before = {f: getattr(bag, f) for f in _UNDO_FIELDS}
     from_status = bag.status
-    if drink:
-        bag.quantity_left -= 1
+    for field, value in counts.items():
+        setattr(bag, field, value)
     if to != from_status:
         _stamp_transition(bag, to, at)
     changed = {f: _undo_value(v) for f, v in before.items() if getattr(bag, f) != v}
     stack = list(bag.undo_stack or [])
     stack.append({
-        "from": from_status, "to": to, "fields": changed,
+        "from": from_status, "to": to, "action": action, "fields": changed,
         "at": datetime.utcnow().isoformat(timespec='seconds'),
     })
     bag.undo_stack = stack[-_UNDO_DEPTH:]
@@ -390,24 +395,71 @@ def transition_bag(bag_id):
     return jsonify(bag.to_dict())
 
 
+def _lock_stocked_cider(bag):
+    """For changing a cider entry's counts. Two people may tap at once, so
+    this takes the current counts, locked."""
+    db.session.refresh(bag, with_for_update=True)
+    if bag.beverage.type != 'cider':
+        raise BadRequest("Only cider is counted by the can or bottle.")
+    if bag.status != 'stocked' or not bag.quantity_left:
+        raise BadRequest("You don't have any of these in stock.")
+
+
 @inventory_bp.route('/bags/<int:bag_id>/drink', methods=['POST'])
 @login_required
 def drink_one(bag_id):
-    """Takes one can or bottle off a cider entry; the last one finishes it."""
+    """Takes one can or bottle off a cider entry; the last one finishes it.
+    `cold` says whether it came out of the fridge; if left out, it did if any
+    are in there."""
     bag = _get_bag(bag_id)
     if not bag:
         return _error("Bag not found", 404)
-    # Two people may tap at once: take the bag's current count, locked.
-    db.session.refresh(bag, with_for_update=True)
-    if bag.beverage.type != 'cider':
-        return _error("Only cider is counted by the can or bottle.")
-    if bag.status != 'stocked' or not bag.quantity_left:
-        return _error("You don't have any of these in stock.")
     try:
-        at = parse_datetime((request.get_json(silent=True) or {}).get('at')) or datetime.now()
+        _lock_stocked_cider(bag)
+        data = request.get_json(silent=True) or {}
+        at = parse_datetime(data.get('at')) or datetime.now()
+        cold = data.get('cold')
+        if cold is None:
+            cold = bag.cold > 0
+        if cold and not bag.cold:
+            raise BadRequest("None of these are in the fridge any more.")
+        if not cold and bag.cold == bag.quantity_left:
+            raise BadRequest("The ones left are all in the fridge now.")
     except BadRequest as e:
+        db.session.rollback()
         return _error(str(e))
-    _transition_with_undo(bag, 'finished' if bag.quantity_left == 1 else 'stocked', at, drink=True)
+    _transition_with_undo(
+        bag, 'finished' if bag.quantity_left == 1 else 'stocked', at, action='drink',
+        quantity_left=bag.quantity_left - 1, quantity_cold=bag.cold - (1 if cold else 0),
+    )
+    db.session.commit()
+    return jsonify(bag.to_dict())
+
+
+@inventory_bp.route('/bags/<int:bag_id>/fridge', methods=['POST'])
+@login_required
+def move_to_fridge(bag_id):
+    """Puts `count` of a cider entry's cans or bottles in the fridge, or takes
+    them out if it's negative."""
+    bag = _get_bag(bag_id)
+    if not bag:
+        return _error("Bag not found", 404)
+    try:
+        _lock_stocked_cider(bag)
+        count = (request.get_json(silent=True) or {}).get('count')
+        if type(count) is not int or not count:
+            raise BadRequest("count must be a whole number other than 0.")
+        cold = bag.cold + count
+        if cold < 0:
+            raise BadRequest("There aren't that many in the fridge.")
+        if cold > bag.quantity_left:
+            raise BadRequest("There aren't that many left outside the fridge.")
+    except BadRequest as e:
+        db.session.rollback()
+        return _error(str(e))
+    _transition_with_undo(
+        bag, 'stocked', datetime.now(), action='chill' if count > 0 else 'unchill', quantity_cold=cold,
+    )
     db.session.commit()
     return jsonify(bag.to_dict())
 

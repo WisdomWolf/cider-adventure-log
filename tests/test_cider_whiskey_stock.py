@@ -193,3 +193,54 @@ def test_origin_and_bottle_strength(client, whiskey):
     assert details['origin'] == 'Scotland' and details['abv'] == 46
     assert client.put(f"/api/bags/{bag['id']}", json={'abv': 120}).status_code == 400
     assert client.put(f"/api/bags/{bag['id']}", json={'abv': None}).get_json()['abv'] is None
+
+
+def test_cider_goes_from_wishlist_to_stock(client, cider):
+    bag = make_bag(client, cider)
+    assert move(client, bag, 'ordered').status_code == 400
+    assert move(client, bag, 'stocked').json['received_at']
+
+
+def test_some_of_a_cider_can_be_in_the_fridge(client, other_client, cider, whiskey):
+    bag = make_bag(client, cider, quantity=6)
+    url = f"/api/bags/{bag['id']}"
+
+    def fridge(count, who=client):
+        return who.post(f'{url}/fridge', json={'count': count})
+
+    def counts(data):
+        return data['quantity_left'], data['quantity_cold']
+
+    assert fridge(1).status_code == 400  # not bought yet
+    assert counts(move(client, bag, 'stocked').json) == (6, 0)
+    assert client.post(f'{url}/drink', json={'cold': True}).status_code == 400
+    assert counts(fridge(2).json) == (6, 2)
+    assert counts(fridge(1).json) == (6, 3)
+    for bad in (4, -4, 0, 1.5, 'x', None, True):
+        assert fridge(bad).status_code == 400, bad
+    assert fridge(1, other_client).status_code == 404
+
+    assert counts(client.post(f'{url}/drink', json={'cold': True}).json) == (5, 2)
+    assert counts(client.post(f'{url}/drink', json={'cold': False}).json) == (4, 2)
+    assert counts(client.post(f'{url}/drink').json) == (3, 1)  # the cold one first
+    out = fridge(-1).json
+    assert counts(out) == (3, 0) and out['undo']['action'] == 'unchill'
+    seen = [counts(client.post(f'{url}/undo').json) for _ in range(6)]
+    assert seen == [(3, 1), (4, 2), (5, 2), (6, 3), (6, 2), (6, 0)]
+
+    bottle = make_bag(client, whiskey, status='stocked')
+    assert client.post(f"/api/bags/{bottle['id']}/fridge", json={'count': 1}).status_code == 400
+
+
+def test_fridge_count_follows_the_stock(client, cider):
+    bag = make_bag(client, cider, status='stocked', quantity=4)
+    url = f"/api/bags/{bag['id']}"
+    client.post(f'{url}/fridge', json={'count': 4})
+    assert client.post(f'{url}/drink', json={'cold': False}).status_code == 400
+    assert client.put(url, json={'quantity_left': 1}).json['quantity_cold'] == 1
+    last = client.post(f'{url}/drink', json={'cold': True}).json
+    assert (last['status'], last['quantity_left'], last['quantity_cold']) == ('finished', 0, 0)
+    back = client.post(f'{url}/undo').json
+    assert (back['status'], back['quantity_left'], back['quantity_cold']) == ('stocked', 1, 1)
+    move(client, bag, 'finished')
+    assert move(client, bag, 'stocked').json['quantity_cold'] == 0

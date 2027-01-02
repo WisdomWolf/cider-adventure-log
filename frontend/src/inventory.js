@@ -78,19 +78,24 @@ export const INVENTORY_TYPES = {
     deleteTitle: "Delete from your stock?",
     heading: "In stock & wishlist",
     empty: "No cider yet. Add one to your wishlist or log what you already have.",
-    activeStatuses: ["stocked", "ordered", "wishlist"],
+    // "fridge" isn't a status: it's the part of an entry in stock that's cold
+    // (see inSection). Nothing new goes on order; the status stays only for
+    // entries that already had it.
+    activeStatuses: ["fridge", "stocked", "ordered", "wishlist"],
+    startStatuses: ["stocked", "wishlist"],
     transitions: {
-      wishlist: ["ordered", "stocked", "cancelled"],
+      wishlist: ["stocked", "cancelled"],
       ordered: ["stocked", "cancelled", "wishlist"],
       stocked: ["finished"],
       finished: ["stocked"],
       cancelled: ["wishlist"],
     },
-    // In stock, the main action is "Drink one" instead.
-    primary: { wishlist: "ordered", ordered: "stocked", finished: "stocked", cancelled: "wishlist" },
-    dates: ["ordered_at", "received_at", "finished_at"],
+    // In stock, the main action is "Add to fridge", then "Drink one".
+    primary: { wishlist: "stocked", ordered: "stocked", finished: "stocked", cancelled: "wishlist" },
+    dates: ["received_at", "finished_at"],
+    dateLabels: { received_at: "Purchased" },
     sizes: [355, 473, 500, 750],
-    statuses: { stocked: { icon: "mdi-glass-mug-variant" } },
+    statuses: { fridge: { label: "In the fridge", icon: "mdi-fridge-outline" } },
   },
   whiskey: {
     icon: "mdi-bottle-wine-outline",
@@ -136,6 +141,14 @@ export function statusInfo(status, type = "coffee") {
   return { ...BAG_STATUSES[status], ...INVENTORY_TYPES[type]?.statuses[status] };
 }
 
+// Whether an entry belongs in a section of the inventory. Cider in stock can be
+// in two: the cans or bottles in the fridge, and the rest.
+export function inSection(bag, section) {
+  if (bag.beverage_type !== "cider" || bag.status !== "stocked") return bag.status === section;
+  if (section === "fridge") return bag.quantity_cold > 0;
+  return section === "stocked" && bag.quantity_left > bag.quantity_cold;
+}
+
 // Rough whiskey fill levels, as offered on an open bottle.
 export const FILL_LEVELS = [
   { pct: 100, label: "Full" },
@@ -175,8 +188,10 @@ export function nameList(people) {
 }
 
 // Wording for a transition button, given where the bag is now.
-export function transitionLabel(from, to, type = "coffee") {
-  if (type === "whiskey" && from === "wishlist" && to === "stocked") return "Purchased";
+export function transitionLabel(from, to, type = "coffee", action = null) {
+  if (action === "chill") return "Add to fridge";
+  if (action === "unchill") return "Take out of fridge";
+  if (type !== "coffee" && from === "wishlist" && to === "stocked") return "Purchased";
   if (from === "frozen" && to === "open") return "Thaw & open";
   if (from === "frozen" && to === "resting") return "Thaw to rest";
   if (from === "finished" && to === "open") return "Reopen";

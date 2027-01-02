@@ -5,7 +5,11 @@
 export const RELEASE_NOTES = [
   {
     date: "2027-01-02",
-    items: ["Photos of tall cans and bottles are no longer cut off at the top and bottom in your inventory."],
+    items: [
+      "Cider: tap Add to fridge to chill one at a time from what you have in stock (or all of them, from the menu). What's in the fridge gets its own section, with the Drink one button; for the rest, Drink one is in the menu.",
+      "Cider on your wishlist now has a Purchased button instead of Ordered, like whiskey.",
+      "Photos of tall cans and bottles are no longer cut off at the top and bottom in your inventory.",
+    ],
   },
   {
     date: "2026-12-29",
