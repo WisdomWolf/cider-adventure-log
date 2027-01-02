@@ -11,7 +11,7 @@
         <!-- The beverage: fixed when editing, pick existing or create new when adding -->
         <template v-if="isEdit">
           <div class="beverage-panel d-flex align-center ga-3 pa-3 mb-5">
-            <v-img v-if="photoUrl" :src="photoUrl" cover width="56" height="56" class="rounded flex-grow-0 flex-shrink-0"></v-img>
+            <v-img v-if="photoUrl" :src="photoUrl" width="56" height="56" class="rounded flex-grow-0 flex-shrink-0"></v-img>
             <div class="flex-grow-1" style="min-width: 0;">
               <div class="text-caption text-medium-emphasis">{{ editedBeverage.brand }}</div>
               <div class="font-weight-bold">{{ editedBeverage.name }}</div>
@@ -94,7 +94,7 @@
         </template>
 
         <div v-if="canSetPhoto" class="d-flex align-center ga-3 mb-4">
-          <v-img v-if="photoUrl" :src="photoUrl" cover width="64" height="64" class="rounded flex-grow-0 flex-shrink-0"></v-img>
+          <v-img v-if="photoUrl" :src="photoUrl" width="64" height="64" class="rounded flex-grow-0 flex-shrink-0"></v-img>
           <v-btn
             size="small"
             variant="tonal"

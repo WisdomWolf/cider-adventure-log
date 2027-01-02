@@ -4,6 +4,10 @@
 
 export const RELEASE_NOTES = [
   {
+    date: "2027-01-02",
+    items: ["Photos of tall cans and bottles are no longer cut off at the top and bottom in your inventory."],
+  },
+  {
     date: "2026-12-29",
     items: [
       "Cider and whiskey now have an inventory and wishlist, like coffee. Count down your cans and bottles of cider, and keep a rough level for open whiskey.",

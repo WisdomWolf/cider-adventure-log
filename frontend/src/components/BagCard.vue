@@ -18,9 +18,9 @@
         <v-img
           v-if="bag.beverage?.has_image"
           :src="`/api/beverages/${bag.beverage_id}/image?v=${bag.beverage.image_version}`"
-          cover
           width="64"
-          height="64"
+          min-height="64"
+          max-height="96"
           class="rounded"
         ></v-img>
         <div v-else class="bag-thumb-placeholder rounded d-flex align-center justify-center">
