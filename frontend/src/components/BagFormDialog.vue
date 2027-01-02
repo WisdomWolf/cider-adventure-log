@@ -139,7 +139,16 @@
         <v-combobox v-if="showVendor" v-model="form.vendor" :items="vendors" label="Bought from" clearable></v-combobox>
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
 
-        <div class="d-flex ga-3">
+        <template v-if="type === 'cider'">
+          <v-select v-model="form.pack" :items="packItems" label="Variety pack"></v-select>
+          <div v-if="form.pack === 'new'" class="d-flex ga-3">
+            <v-text-field v-model="form.newPackName" label="Pack name" placeholder="Mad Chill Variety Pack" style="flex: 2;"></v-text-field>
+            <v-text-field v-model="form.newPackPrice" label="Pack price ($)" type="number" step="0.01" min="0" style="flex: 1;"></v-text-field>
+          </div>
+          <div v-if="packHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ packHint }}</div>
+        </template>
+
+        <div v-if="!inPack" class="d-flex ga-3">
           <v-text-field v-model="form.price" :label="type === 'cider' ? 'Total price ($)' : 'List price ($)'" type="number" step="0.01" min="0"></v-text-field>
           <v-text-field
             v-model="form.discount_pct"
@@ -153,7 +162,7 @@
             style="width: 110px;"
           ></v-text-field>
         </div>
-        <div v-if="discountHint" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ discountHint }}</div>
+        <div v-if="discountHint && !inPack" class="text-caption text-medium-emphasis mt-n3 mb-4">{{ discountHint }}</div>
         <v-text-field v-if="type === 'coffee'" v-model="form.weight_g" label="Weight (g)" type="number" min="0"></v-text-field>
         <div v-if="variants.length > 1" class="mt-n3 mb-3">
           <div class="text-caption text-medium-emphasis mb-1">{{ type === "coffee" ? "Sizes" : "Options" }} on the product page</div>
@@ -338,6 +347,10 @@ function emptyForm() {
     proof: "",
     quantity: 1,
     quantity_left: "",
+    // A variety pack's id, "none" or "new".
+    pack: "none",
+    newPackName: "",
+    newPackPrice: "",
     fill_pct: 100,
     notes: "",
     // Ids of the people it's shared with; null until loaded, and when it's
@@ -388,6 +401,8 @@ export default {
       vendorDiscounts: [],
       // People the user shares inventory with (Settings).
       partners: [],
+      // Variety packs of cider already in the inventory.
+      packs: [],
       showAllDates: false,
       bagSizes: BAG_SIZES,
       restPresets: REST_DAY_PRESETS,
@@ -410,6 +425,23 @@ export default {
     sharingHint() {
       const chosen = this.partners.filter((p) => this.form.shared_with?.includes(p.id));
       return chosen.length ? `${nameList(chosen)} can see, use and edit it too.` : "Only you will see it.";
+    },
+    inPack() {
+      return this.type === "cider" && this.form.pack !== "none";
+    },
+    packItems() {
+      const packs = this.packs.filter((p) => p.active || p.id === this.bag?.pack?.id);
+      return [
+        { value: "none", title: "Not from a variety pack" },
+        ...packs.map((p) => ({ value: p.id, title: p.name })),
+        { value: "new", title: "New variety pack…" },
+      ];
+    },
+    packHint() {
+      if (this.form.pack === "new") return "The price covers the whole pack. Add its other flavors to the same pack.";
+      const pack = this.packs.find((p) => p.id === this.form.pack);
+      if (!pack) return "";
+      return pack.price === null ? "The pack has no price yet." : `Priced as a pack: $${pack.price.toFixed(2)} in all.`;
     },
     isEdit() {
       return !!this.bag;
@@ -529,6 +561,14 @@ export default {
         this.partners = []; // left out when saving, so the server decides
       }
     },
+    async loadPacks() {
+      if (this.type !== "cider") return;
+      try {
+        ({ data: this.packs } = await axios.get("/api/packs"));
+      } catch (e) {
+        // Still has the one it's in, set when the form opened.
+      }
+    },
     toggleShare(id) {
       const { shared_with: ids } = this.form;
       this.form.shared_with = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
@@ -618,6 +658,9 @@ export default {
           this.form[key] = this.bag[key] ? this.bag[key].slice(0, 10) : "";
         }
       }
+      this.packs = this.bag?.pack ? [this.bag.pack] : [];
+      if (this.bag?.pack) this.form.pack = this.bag.pack.id;
+      this.loadPacks();
       this.loadSharing();
       if (this.prefill) this.applyPrefill(this.prefill);
       if (this.autoLookup && !this.bag) {
@@ -730,6 +773,10 @@ export default {
       }
       // How many are left follows how many there are, unless it was changed.
       if (this.isEdit && Number(this.form.quantity_left) === this.bag.quantity_left) delete payload.quantity_left;
+      if (this.type === "cider") {
+        if (this.form.pack === "new") payload.new_pack = { name: this.form.newPackName, price: this.form.newPackPrice || null };
+        else payload.pack_id = this.form.pack === "none" ? null : this.form.pack;
+      }
       if (this.currentStatus !== "open") delete payload.fill_pct;
       if (this.type === "whiskey") payload.abv = this.canSetPhoto ? null : proofToAbv(this.form.proof);
       if (!this.showVendor) delete payload.vendor;
@@ -755,6 +802,10 @@ export default {
           this.error = `A new ${this.config.beverage} needs a ${this.config.maker.toLowerCase()} and a name.`;
           return;
         }
+      }
+      if (this.type === "cider" && this.form.pack === "new" && !this.form.newPackName?.trim()) {
+        this.error = "Give the variety pack a name.";
+        return;
       }
       this.saving = true;
       try {

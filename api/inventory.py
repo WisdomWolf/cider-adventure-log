@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
 from .extensions import db
-from .models import BAG_TRANSITIONS, Bag, Beverage, Draw, VendorDiscount, active_vendor_discounts, bag_share, clear_vendor_discount_cache, viewer_can_access
+from .models import BAG_TRANSITIONS, Bag, Beverage, Draw, VarietyPack, VendorDiscount, active_vendor_discounts, bag_share, clear_vendor_discount_cache, viewer_can_access
 from .sharing import default_share_users, sharing_partners
 
 inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
@@ -96,11 +96,49 @@ def _apply_bag_fields(bag, data):
             setattr(bag, field, parse_date(data[field], field))
     if bag.beverage.type == 'cider':
         _apply_quantity(bag, data)
+        _apply_pack(bag, data)
     if bag.beverage.type == 'whiskey' and 'fill_pct' in data:
         fill = _number(data['fill_pct'], 'fill_pct', int)
         if fill is not None and not 1 <= fill <= 100:
             raise BadRequest("fill_pct must be between 1 and 100.")
         bag.fill_pct = fill
+
+
+def _pack_fields(pack, data):
+    if 'name' in data:
+        name = data['name'].strip() if isinstance(data['name'], str) else ''
+        if not name:
+            raise BadRequest("A variety pack needs a name.")
+        pack.name = name
+    if 'price' in data:
+        pack.price = _number(data['price'], 'price', float)
+
+
+def _apply_pack(bag, data):
+    """Puts a cider in a variety pack: an existing one (`pack_id`, or null for
+    none), or a new one (`new_pack`: its name and price)."""
+    if new_pack := data.get('new_pack'):
+        if not isinstance(new_pack, dict):
+            raise BadRequest("new_pack must have a name.")
+        pack = VarietyPack()
+        _pack_fields(pack, {'name': None, **new_pack})
+        bag.pack = pack
+    elif 'pack_id' in data:
+        pack = _get_pack(data['pack_id']) if data['pack_id'] is not None else None
+        if data['pack_id'] is not None and not pack:
+            raise BadRequest("That variety pack doesn't exist any more.")
+        bag.pack = pack
+
+
+def _get_pack(pack_id):
+    pack = db.session.get(VarietyPack, pack_id) if type(pack_id) is int else None
+    return pack if pack and any(can_access_bag(b) for b in pack.bags) else None
+
+
+def _delete_empty_packs():
+    """For when a pack's last cider was deleted or moved (caller commits)."""
+    db.session.flush()
+    VarietyPack.query.filter(~VarietyPack.bags.any()).delete(synchronize_session=False)
 
 
 def _apply_quantity(bag, data):
@@ -318,6 +356,7 @@ def update_bag(bag_id):
     except BadRequest as e:
         db.session.rollback()
         return _error(str(e))
+    _delete_empty_packs()
     db.session.commit()
     return jsonify(bag.to_dict())
 
@@ -372,6 +411,7 @@ def delete_bag(bag_id):
     if bag.children:
         return _error("Delete this bag's split portions first.", 409)
     db.session.delete(bag)
+    _delete_empty_packs()
     db.session.commit()
     return jsonify({"message": "Bag deleted."})
 
@@ -640,6 +680,72 @@ def attach_review_draw(rating, beverage_id, data, at):
         if not bag or bag.beverage_id != beverage_id:
             raise BadRequest("That bag doesn't hold this coffee.")
         rating.draw = create_draw(bag, data.get('draw_grams'), at)
+
+
+# Variety packs: ciders bought together for one price.
+
+def _save_pack(pack, data):
+    """Applies a pack's name, price and ciders. `bag_ids` replaces which of
+    the ciders the user can see are in it; any they can't see stay."""
+    try:
+        with db.session.no_autoflush:
+            _pack_fields(pack, data)
+            if 'bag_ids' in data:
+                bag_ids = data['bag_ids']
+                if not isinstance(bag_ids, list) or not bag_ids or any(type(i) is not int for i in bag_ids):
+                    raise BadRequest("Pick at least one cider for the pack.")
+                bags = accessible_bags().filter(Bag.id.in_(bag_ids)).all()
+                if len(bags) != len(set(bag_ids)):
+                    raise BadRequest("One of those ciders isn't in your inventory any more.")
+                if any(b.beverage.type != 'cider' for b in bags):
+                    raise BadRequest("Only ciders can be in a variety pack.")
+                pack.bags = [b for b in pack.bags if not can_access_bag(b)] + bags
+    except BadRequest as e:
+        db.session.rollback()
+        return _error(str(e))
+    db.session.add(pack)
+    _delete_empty_packs()
+    db.session.commit()
+    return jsonify(pack.to_dict())
+
+
+@inventory_bp.route('/packs', methods=['GET'])
+@login_required
+def list_packs():
+    """The user's variety packs, newest first."""
+    ids = accessible_bags().filter(Bag.pack_id.isnot(None)).with_entities(Bag.pack_id)
+    packs = VarietyPack.query.filter(VarietyPack.id.in_(ids)).order_by(VarietyPack.id.desc()).all()
+    return jsonify([p.to_dict() for p in packs])
+
+
+@inventory_bp.route('/packs', methods=['POST'])
+@login_required
+def create_pack():
+    return _save_pack(VarietyPack(), {'name': None, 'bag_ids': None, **(request.get_json(silent=True) or {})})
+
+
+@inventory_bp.route('/packs/<int:pack_id>', methods=['PUT'])
+@login_required
+def update_pack(pack_id):
+    pack = _get_pack(pack_id)
+    if not pack:
+        return _error("Variety pack not found", 404)
+    return _save_pack(pack, request.get_json(silent=True) or {})
+
+
+@inventory_bp.route('/packs/<int:pack_id>', methods=['DELETE'])
+@login_required
+def delete_pack(pack_id):
+    """Ungroups the pack; its ciders stay in the inventory."""
+    pack = _get_pack(pack_id)
+    if not pack:
+        return _error("Variety pack not found", 404)
+    for bag in list(pack.bags):
+        bag.pack = None
+    db.session.flush()
+    db.session.delete(pack)
+    db.session.commit()
+    return jsonify({"message": "Variety pack removed."})
 
 
 # Standing vendor discounts, per user like the inventory.

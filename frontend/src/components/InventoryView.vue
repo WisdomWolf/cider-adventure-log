@@ -53,6 +53,7 @@
             @split="openSplit"
             @history="openHistory"
             @edit="openEditBag"
+            @pack="openPack"
             @delete="confirmDelete"
             @view-beverage="$emit('view-beverage', $event)"
           />
@@ -82,6 +83,7 @@
                 @undo="undo"
                 @history="openHistory"
                 @edit="openEditBag"
+                @pack="openPack"
                 @delete="confirmDelete"
                 @view-beverage="$emit('view-beverage', $event)"
               />
@@ -103,6 +105,8 @@
       @saved="onBagSaved"
       @beverage-saved="refresh"
     />
+
+    <VarietyPackDialog v-if="type === 'cider'" v-model="pack.open" :bag="pack.bag" :bags="bags" @saved="onPackSaved" />
 
     <CupDialog
       v-if="type === 'coffee'"
@@ -221,6 +225,7 @@ import axios from "@/axios";
 import BagCard from "./BagCard.vue";
 import BagFormDialog from "./BagFormDialog.vue";
 import CupDialog from "./CupDialog.vue";
+import VarietyPackDialog from "./VarietyPackDialog.vue";
 import {
   DEFAULT_DOSE_G,
   INVENTORY_TYPES,
@@ -278,7 +283,7 @@ const sortable = {
 };
 
 export default {
-  components: { BagCard, BagFormDialog, CupDialog },
+  components: { BagCard, BagFormDialog, CupDialog, VarietyPackDialog },
   directives: { sortable },
   props: {
     // Which beverage type's inventory to show. Doesn't change once mounted.
@@ -301,6 +306,7 @@ export default {
       collapsedSections: loadCollapsedSections(this.type),
       form: { open: false, bag: null, presetBeverage: null, prefill: null, autoLookup: null },
       cup: { open: false, bagId: null },
+      pack: { open: false, bag: null },
       // `draw` is the logged dose being changed, or null for a new one.
       dose: { open: false, bag: null, draw: null, grams: DEFAULT_DOSE_G, at: "", saving: false },
       split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
@@ -541,6 +547,13 @@ export default {
     openEditBag(bag) {
       this.form = { open: true, bag, presetBeverage: null, prefill: null, autoLookup: null };
     },
+    openPack(bag) {
+      this.pack = { open: true, bag };
+    },
+    async onPackSaved(text) {
+      await this.refresh();
+      this.notify(text);
+    },
     async onBagSaved(bag, { imageSkipped = false } = {}) {
       // A new coffee may have been created along with the bag.
       await this.refresh();
@@ -730,7 +743,7 @@ export default {
         await axios.delete(`/api/bags/${bag.id}`);
         this.bags = this.bags.filter((b) => b.id !== bag.id);
         // A deleted portion gives its weight back to the parent.
-        if (bag.parent_bag_id) await this.refresh();
+        if (bag.parent_bag_id || bag.pack) await this.refresh();
         this.notify(`Deleted ${this.bagTitle(bag)}`);
       } catch (error) {
         this.notify(error.response?.data?.message || error.message, { error: true });

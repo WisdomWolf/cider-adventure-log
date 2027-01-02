@@ -80,6 +80,7 @@
               <v-list-item v-if="onHand" prepend-icon="mdi-call-split" title="Split into portions" @click="$emit('split', bag)"></v-list-item>
               <v-list-item v-if="bag.draw_count" prepend-icon="mdi-history" title="Dose history" @click="$emit('history', bag)"></v-list-item>
               <v-list-item v-if="bag.url" prepend-icon="mdi-open-in-new" title="Open product page" :href="bag.url" target="_blank" rel="noopener"></v-list-item>
+              <v-list-item v-if="type === 'cider'" prepend-icon="mdi-package-variant" :title="bag.pack ? 'Variety pack' : 'Group as a variety pack'" @click="$emit('pack', bag)"></v-list-item>
               <v-list-item prepend-icon="mdi-pencil" title="Edit" @click="$emit('edit', bag)"></v-list-item>
               <v-list-item v-if="bag.is_mine" prepend-icon="mdi-trash-can" title="Delete" base-color="error" @click="$emit('delete', bag)"></v-list-item>
             </v-list>
@@ -112,7 +113,8 @@
             {{ bag.child_bag_ids.length }} portion{{ bag.child_bag_ids.length === 1 ? "" : "s" }} split off
           </v-chip>
           <v-chip v-if="bag.vendor" size="x-small" variant="tonal">{{ bag.vendor }}</v-chip>
-          <v-chip v-if="bag.price && preReceipt" size="x-small" variant="tonal">
+          <v-chip v-if="bag.pack" size="x-small" variant="tonal" color="cider" prepend-icon="mdi-package-variant" title="Variety pack" @click="$emit('pack', bag)">{{ bag.pack.name }}</v-chip>
+          <v-chip v-if="bag.price && preReceipt && !bag.pack" size="x-small" variant="tonal">
             <template v-if="bag.effective_discount_pct">
               <span class="text-decoration-line-through text-medium-emphasis mr-1">${{ bag.price.toFixed(2) }}</span>
               ${{ bag.effective_price.toFixed(2) }}
@@ -120,7 +122,7 @@
             <template v-else>${{ bag.price.toFixed(2) }}</template>
           </v-chip>
           <v-chip
-            v-if="bag.effective_discount_pct && preReceipt"
+            v-if="bag.effective_discount_pct && preReceipt && !bag.pack"
             size="x-small"
             variant="tonal"
             color="success"
@@ -293,7 +295,7 @@ export default {
     // Shows the drag handle and "move" menu items.
     reorderable: { type: Boolean, default: false },
   },
-  emits: ["drink", "fridge", "fill", "move", "toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
+  emits: ["drink", "fridge", "pack", "fill", "move", "toggle-group", "undo", "transition", "draw", "log-cup", "custom-dose", "split", "history", "edit", "delete", "view-beverage"],
   data() {
     return { doseG: DEFAULT_DOSE_G, fillLevels: FILL_LEVELS, now: Date.now() };
   },

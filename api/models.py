@@ -336,6 +336,26 @@ bag_share = db.Table(
 )
 
 
+class VarietyPack(db.Model):
+    """Several ciders bought as one box for one price. Each flavor is its own
+    bag; whoever can use one of those can see and change the pack."""
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(nullable=False)
+    price: Mapped[Optional[float]]
+
+    bags: Mapped[list["Bag"]] = db.relationship(back_populates="pack", order_by="Bag.id", passive_deletes=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "price": self.price,
+            # Cans or bottles in the whole pack, as bought.
+            "quantity": sum(b.quantity or 0 for b in self.bags),
+            "active": any(b.status not in ('finished', 'cancelled') for b in self.bags),
+        }
+
+
 class SharingLink(db.Model):
     """Two people sharing inventory, or an invitation to (not accepted yet)."""
     __table_args__ = (db.UniqueConstraint('inviter_id', 'invitee_id', name='uq_sharing_link_pair'),)
@@ -416,6 +436,12 @@ class Bag(db.Model):
     quantity_left: Mapped[Optional[int]]
     # Cider: how many of those left are in the fridge. Read it through `cold`.
     quantity_cold: Mapped[Optional[int]]
+    # Cider: the variety pack it came in, which has the price instead.
+    pack_id: Mapped[Optional[int]] = mapped_column(
+        db.ForeignKey('variety_pack.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True
+    )
     # Whiskey: roughly how full the bottle is, once open.
     fill_pct: Mapped[Optional[int]]
     roast_date: Mapped[Optional[date]]
@@ -440,6 +466,7 @@ class Bag(db.Model):
     )
 
     beverage: Mapped["Beverage"] = db.relationship(back_populates="bags")
+    pack: Mapped[Optional["VarietyPack"]] = db.relationship(back_populates="bags")
     owner: Mapped[Optional["User"]] = db.relationship()
     shared_with: Mapped[list["User"]] = db.relationship(secondary=bag_share, order_by="User.id")
     parent: Mapped[Optional["Bag"]] = db.relationship(
@@ -566,6 +593,7 @@ class Bag(db.Model):
             "quantity": self.quantity,
             "quantity_left": self.quantity_left,
             "quantity_cold": self.cold,
+            "pack": self.pack.to_dict() if self.pack else None,
             "fill_pct": self.fill_pct,
             "used_g": self.used_g,
             "split_g": self.split_g,
