@@ -187,6 +187,11 @@ export function nameList(people) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] || "";
 }
 
+export function sharingLabel(bag) {
+  if (!bag.is_mine) return `From ${bag.owner?.name}`;
+  return bag.shared_with.length ? `Shared with ${nameList(bag.shared_with)}` : "";
+}
+
 // Wording for a transition button, given where the bag is now.
 export function transitionLabel(from, to, type = "coffee", action = null) {
   if (action === "chill") return "Add to fridge";

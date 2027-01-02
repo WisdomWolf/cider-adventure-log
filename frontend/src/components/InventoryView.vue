@@ -32,8 +32,21 @@
         <v-icon size="small" class="text-medium-emphasis">{{ isCollapsed(section.status) ? "mdi-chevron-down" : "mdi-chevron-up" }}</v-icon>
       </div>
       <v-row v-if="!isCollapsed(section.status)" v-sortable="section.status === 'wishlist' ? dropWishlistBag : null" dense>
-        <v-col v-for="{ bag, count, groupKey, portion } in section.cards" :key="bag.id" cols="12" md="6">
+        <v-col v-for="{ bag, count, groupKey, portion, packBags } in section.cards" :key="bag.id" cols="12" md="6">
+          <PackCard
+            v-if="packBags"
+            :bags="packBags"
+            :reorderable="section.count > 1 && !filtering"
+            :busy="busyPackId === bag.pack.id"
+            @purchase="purchasePack"
+            @move="moveWishlistBag"
+            @pack="openPack"
+            @edit="openEditBag"
+            @delete="confirmDeletePack"
+            @view-beverage="$emit('view-beverage', $event)"
+          />
           <BagCard
+            v-else
             :bag="bag"
             :section="section.status"
             :group-count="count"
@@ -104,8 +117,10 @@
       :auto-lookup="form.autoLookup"
       @saved="onBagSaved"
       @beverage-saved="refresh"
+      @add-pack="addingPack = true"
     />
 
+    <AddPackDialog v-if="type === 'cider'" v-model="addingPack" :beverages="beverages" @saved="onPackSaved" />
     <VarietyPackDialog v-if="type === 'cider'" v-model="pack.open" :bag="pack.bag" :bags="bags" @saved="onPackSaved" />
 
     <CupDialog
@@ -196,9 +211,10 @@
     <!-- Delete confirmation -->
     <v-dialog v-model="remove.open" max-width="400px">
       <v-card v-if="remove.bag">
-        <v-card-title class="font-display text-h6 font-weight-bold">{{ config.deleteTitle }}</v-card-title>
+        <v-card-title class="font-display text-h6 font-weight-bold">{{ remove.packBags ? "Delete from your wishlist?" : config.deleteTitle }}</v-card-title>
         <v-card-text>
-          <template v-if="type !== 'coffee'">{{ bagTitle(remove.bag) }} will be removed from your inventory. Ratings stay. This can't be undone.</template>
+          <template v-if="remove.packBags">{{ remove.bag.pack.name }} and its {{ remove.packBags.length }} flavor{{ remove.packBags.length === 1 ? "" : "s" }} will be removed from your wishlist. The ciders themselves and any ratings stay. This can't be undone.</template>
+          <template v-else-if="type !== 'coffee'">{{ bagTitle(remove.bag) }} will be removed from your inventory. Ratings stay. This can't be undone.</template>
           <template v-else>{{ bagTitle(remove.bag) }} and its {{ remove.bag.draw_count }} logged dose{{ remove.bag.draw_count === 1 ? "" : "s" }} will be deleted.
           Reviews stay, but lose their link to this bag. This can't be undone.</template>
         </v-card-text>
@@ -222,9 +238,11 @@
 <script>
 import Sortable from "sortablejs";
 import axios from "@/axios";
+import AddPackDialog from "./AddPackDialog.vue";
 import BagCard from "./BagCard.vue";
 import BagFormDialog from "./BagFormDialog.vue";
 import CupDialog from "./CupDialog.vue";
+import PackCard from "./PackCard.vue";
 import VarietyPackDialog from "./VarietyPackDialog.vue";
 import {
   DEFAULT_DOSE_G,
@@ -283,7 +301,7 @@ const sortable = {
 };
 
 export default {
-  components: { BagCard, BagFormDialog, CupDialog, VarietyPackDialog },
+  components: { AddPackDialog, BagCard, BagFormDialog, CupDialog, PackCard, VarietyPackDialog },
   directives: { sortable },
   props: {
     // Which beverage type's inventory to show. Doesn't change once mounted.
@@ -300,6 +318,8 @@ export default {
       filter: "all",
       loading: false,
       busyBagId: null,
+      busyPackId: null,
+      addingPack: false,
       // Portion groups the user has expanded to see each portion on its own.
       expandedGroups: [],
       // Status sections the user has folded away; remembered on this device.
@@ -311,7 +331,8 @@ export default {
       dose: { open: false, bag: null, draw: null, grams: DEFAULT_DOSE_G, at: "", saving: false },
       split: { open: false, bag: null, portions: [], status: "frozen", error: "" },
       history: { open: false, bag: null },
-      remove: { open: false, bag: null },
+      // `packBags`: a whole variety pack on the wishlist instead of one bag.
+      remove: { open: false, bag: null, packBags: null },
       snackbar: { show: false, text: "", undo: null, error: false },
       portionStatusOptions: ["frozen", "resting", "open"].map((value) => ({ value, title: statusInfo(value).label })),
     };
@@ -333,11 +354,15 @@ export default {
     activeSections() {
       return this.config.activeStatuses.map((status) => {
         const bags = this.sortedBags(this.visibleBags.filter((b) => inSection(b, status)), status);
-        return { status, ...statusInfo(status, this.type), count: bags.length, cards: this.groupPortions(bags) };
+        const cards = status === "wishlist" ? this.groupPacks(bags).map((packBags) => ({
+          bag: packBags[0], count: 1, packBags: packBags[0].pack && packBags,
+        })) : this.groupPortions(bags);
+        return { status, ...statusInfo(status, this.type), count: status === "wishlist" ? cards.length : bags.length, cards };
       }).filter((section) => section.count);
     },
+    // In the order shown: each item is a bag on its own, or a variety pack's.
     wishlist() {
-      return this.sortedBags(this.bags.filter((b) => b.status === "wishlist"), "wishlist");
+      return this.groupPacks(this.sortedBags(this.bags.filter((b) => b.status === "wishlist"), "wishlist"));
     },
     pastBags() {
       return this.visibleBags
@@ -350,9 +375,7 @@ export default {
         .reduce((sum, b) => sum + (b.remaining_g || 0), 0);
     },
     summary() {
-      const counts = this.config.activeStatuses.map((s) => [s, this.visibleBags.filter((b) => inSection(b, s)).length])
-        .filter(([, n]) => n)
-        .map(([s, n]) => `${n} ${statusInfo(s, this.type).label.toLowerCase()}`);
+      const counts = this.activeSections.map(({ count, label }) => `${count} ${label.toLowerCase()}`);
       if (!counts.length) return "";
       const line = counts.join(" · ");
       if (this.type === "coffee") return `${line} — ${formatGrams(this.onHandGrams)} on hand`;
@@ -441,6 +464,16 @@ export default {
       }
       return cards;
     },
+    // Lists of bags: those in the same variety pack together, where the first
+    // of them was, and every other bag by itself.
+    groupPacks(bags) {
+      const groups = new Map();
+      for (const bag of bags) {
+        const key = bag.pack ? `pack-${bag.pack.id}` : bag.id;
+        groups.set(key, [...(groups.get(key) || []), bag]);
+      }
+      return [...groups.values()];
+    },
     isCollapsed(status) {
       return this.collapsedSections.includes(status);
     },
@@ -489,14 +522,15 @@ export default {
       return [...bags].sort((a, b) => (key(a) || "").localeCompare(key(b) || ""));
     },
     moveWishlistBag(bag, where) {
-      const from = this.wishlist.findIndex((b) => b.id === bag.id);
+      const from = this.wishlist.findIndex((group) => group.some((b) => b.id === bag.id));
       const last = this.wishlist.length - 1;
       const to = { top: 0, up: from - 1, down: from + 1, bottom: last }[where];
       if (from >= 0 && to >= 0 && to <= last && to !== from) this.dropWishlistBag(from, to);
     },
     dropWishlistBag(from, to) {
-      const ids = this.wishlist.map((b) => b.id);
-      ids.splice(to, 0, ...ids.splice(from, 1));
+      const groups = [...this.wishlist];
+      groups.splice(to, 0, ...groups.splice(from, 1));
+      const ids = groups.flat().map((b) => b.id);
       for (const bag of this.bags) {
         const rank = ids.indexOf(bag.id);
         if (rank >= 0) bag.wishlist_rank = rank;
@@ -571,6 +605,29 @@ export default {
         this.notify(error.response?.data?.message || error.message, { error: true });
       } finally {
         this.busyBagId = null;
+      }
+    },
+    async purchasePack(bags) {
+      const { pack } = bags[0];
+      this.busyPackId = pack.id;
+      try {
+        const { data } = await axios.post(`/api/packs/${pack.id}/purchase`, { at: nowLocalDatetime() });
+        data.forEach(this.replaceBag);
+        this.notify(`${pack.name}: purchased`, { undo: () => this.undoPurchase(data) });
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+        await this.refresh();
+      } finally {
+        this.busyPackId = null;
+      }
+    },
+    async undoPurchase(bags) {
+      try {
+        for (const bag of bags) this.replaceBag((await axios.post(`/api/bags/${bag.id}/undo`)).data);
+        this.notify(`${bags[0].pack.name} is back on your wishlist`);
+      } catch (error) {
+        this.notify(error.response?.data?.message || error.message, { error: true });
+        await this.refresh();
       }
     },
     async drink(bag, cold) {
@@ -734,12 +791,21 @@ export default {
       }
     },
     confirmDelete(bag) {
-      this.remove = { open: true, bag };
+      this.remove = { open: true, bag, packBags: null };
+    },
+    confirmDeletePack(packBags) {
+      this.remove = { open: true, bag: packBags[0], packBags };
     },
     async deleteBag() {
-      const bag = this.remove.bag;
+      const { bag, packBags } = this.remove;
       this.remove.open = false;
       try {
+        if (packBags) {
+          await axios.delete(`/api/packs/${bag.pack.id}/wishlist`);
+          await this.refresh();
+          this.notify(`Deleted ${bag.pack.name}`);
+          return;
+        }
         await axios.delete(`/api/bags/${bag.id}`);
         this.bags = this.bags.filter((b) => b.id !== bag.id);
         // A deleted portion gives its weight back to the parent.

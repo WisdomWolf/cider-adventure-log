@@ -46,6 +46,7 @@
             <v-btn value="existing" size="small">Existing {{ config.beverage }}</v-btn>
             <v-btn value="new" size="small">New {{ config.beverage }}</v-btn>
           </v-btn-toggle>
+          <v-btn v-if="type === 'cider'" variant="text" size="small" color="primary" prepend-icon="mdi-package-variant" class="d-flex mb-3 px-1" @click="addPack">Add a whole variety pack</v-btn>
           <v-alert v-if="lookupNote" :type="lookupNote.type" variant="tonal" density="compact" class="mb-3">
             {{ lookupNote.text }}
           </v-alert>
@@ -136,7 +137,7 @@
           @click="showAllDates = true"
         >More dates</v-btn>
 
-        <v-combobox v-if="showVendor" v-model="form.vendor" :items="vendors" label="Bought from" clearable></v-combobox>
+        <v-combobox v-if="showVendor" v-model="form.vendor" :items="vendors" :label="['wishlist', 'cancelled'].includes(currentStatus) ? 'Where to buy' : 'Bought from'" clearable></v-combobox>
         <v-text-field v-model="form.url" label="Product URL" type="url" clearable></v-text-field>
 
         <template v-if="type === 'cider'">
@@ -391,7 +392,7 @@ export default {
     // `page` is product data a bookmarklet collected in the user's browser.
     autoLookup: { type: Object, default: null },
   },
-  emits: ["update:modelValue", "saved", "beverage-saved"],
+  emits: ["update:modelValue", "saved", "beverage-saved", "add-pack"],
   data() {
     return {
       form: emptyForm(),
@@ -757,6 +758,10 @@ export default {
           this.form[key] = value;
         }
       }
+    },
+    addPack() {
+      this.close();
+      this.$emit("add-pack");
     },
     close() {
       this.$emit("update:modelValue", false);

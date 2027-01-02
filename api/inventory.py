@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
 from .extensions import db
-from .models import BAG_TRANSITIONS, Bag, Beverage, Draw, VarietyPack, VendorDiscount, active_vendor_discounts, bag_share, clear_vendor_discount_cache, viewer_can_access
+from .models import BAG_TRANSITIONS, Bag, Beverage, CiderDetails, Draw, VarietyPack, VendorDiscount, active_vendor_discounts, bag_share, clear_vendor_discount_cache, viewer_can_access
 from .sharing import default_share_users, sharing_partners
 
 inventory_bp = Blueprint('inventory', __name__, url_prefix='/api')
@@ -315,23 +315,30 @@ def create_bag():
     if beverage.type not in BAG_TRANSITIONS:
         return _error("Inventory tracking isn't available for this type of beverage.")
 
-    status = data.get('status') or 'wishlist'
-    if status not in BAG_TRANSITIONS[beverage.type]:
-        return _error(f"Invalid status: {status!r}")
-
-    active_vendor_discounts()  # load before the new bag joins the session
-    bag = Bag(beverage=beverage, user_id=current_user.id)
     try:
-        with db.session.no_autoflush:
-            _apply_bag_fields(bag, data)
-            if 'shared_with' in data:
-                _set_shared_with(bag, data['shared_with'])
-            else:
-                bag.shared_with = default_share_users()
-        at = parse_datetime(data.get('at')) or datetime.now()
+        bag = _new_bag(beverage, data)
     except BadRequest as e:
         db.session.rollback()
         return _error(str(e))
+    db.session.commit()
+    return jsonify(bag.to_dict()), 201
+
+
+def _new_bag(beverage, data):
+    """Adds a bag to the session (caller commits)."""
+    status = data.get('status') or 'wishlist'
+    if status not in BAG_TRANSITIONS[beverage.type]:
+        raise BadRequest(f"Invalid status: {status!r}")
+
+    active_vendor_discounts()  # load before the new bag joins the session
+    bag = Bag(beverage=beverage, user_id=current_user.id)
+    with db.session.no_autoflush:
+        _apply_bag_fields(bag, data)
+        if 'shared_with' in data:
+            _set_shared_with(bag, data['shared_with'])
+        else:
+            bag.shared_with = default_share_users()
+    at = parse_datetime(data.get('at')) or datetime.now()
     # Walk the new bag into its starting status so the usual timestamps get set
     # (e.g. adding a bag straight to "open" stamps received_at and opened_at),
     # without overwriting any timestamps the client supplied explicitly.
@@ -342,10 +349,8 @@ def create_bag():
         for field, value in explicit.items():
             if value is not None:
                 setattr(bag, field, value)
-
     db.session.add(bag)
-    db.session.commit()
-    return jsonify(bag.to_dict()), 201
+    return bag
 
 
 @inventory_bp.route('/bags/<int:bag_id>', methods=['PUT'])
@@ -739,7 +744,98 @@ def list_packs():
 @inventory_bp.route('/packs', methods=['POST'])
 @login_required
 def create_pack():
-    return _save_pack(VarietyPack(), {'name': None, 'bag_ids': None, **(request.get_json(silent=True) or {})})
+    """Groups ciders already in the inventory (`bag_ids`), or adds a pack with
+    all its `flavors` at once."""
+    data = request.get_json(silent=True) or {}
+    if 'flavors' not in data:
+        return _save_pack(VarietyPack(), {'name': None, 'bag_ids': None, **data})
+    try:
+        pack = _add_pack(data)
+    except BadRequest as e:
+        db.session.rollback()
+        return _error(str(e))
+    db.session.commit()
+    return jsonify(pack.to_dict()), 201
+
+
+def _add_pack(data):
+    """Each of `flavors` is a cider's beverage_id, or the name of one by
+    `brand` (added if it's new), with its quantity and whether it's exclusive."""
+    pack = VarietyPack()
+    _pack_fields(pack, {'name': data.get('name'), 'price': data.get('price')})
+    flavors = data['flavors']
+    if not isinstance(flavors, list) or not flavors or any(not isinstance(f, dict) for f in flavors):
+        raise BadRequest("Add at least one flavor.")
+    brand = data['brand'].strip() if isinstance(data.get('brand'), str) else ''
+    shared = {k: data[k] for k in ('status', 'size_ml', 'url', 'at') if k in data}
+    seen = set()
+    for flavor in flavors:
+        if flavor.get('beverage_id'):
+            cider = db.session.get(CiderDetails, flavor['beverage_id'])
+            if not cider:
+                raise BadRequest("One of those ciders doesn't exist any more.")
+        else:
+            name = flavor['name'].strip() if isinstance(flavor.get('name'), str) else ''
+            if not name:
+                raise BadRequest("Every flavor needs a name.")
+            if not brand:
+                raise BadRequest("Which cidery makes this pack?")
+            cider = CiderDetails.query.filter(
+                db.func.lower(CiderDetails.brand) == brand.lower(), db.func.lower(CiderDetails.name) == name.lower(),
+            ).first()
+            if not cider:
+                cider = CiderDetails(brand=brand, name=name)
+                db.session.add(cider)
+                db.session.flush()
+        if cider.id in seen:
+            raise BadRequest(f"{cider.name} is listed twice.")
+        seen.add(cider.id)
+        bag = _new_bag(cider, {**shared, 'quantity': flavor.get('quantity')})
+        bag.pack = pack
+        if type(flavor.get('exclusive')) is bool:
+            _set_exclusive(cider, pack.name, flavor['exclusive'])
+    return pack
+
+
+def _wishlisted(pack):
+    return [b for b in pack.bags if b.status == 'wishlist' and can_access_bag(b)]
+
+
+@inventory_bp.route('/packs/<int:pack_id>/purchase', methods=['POST'])
+@login_required
+def purchase_pack(pack_id):
+    """Moves all of a pack's ciders from the wishlist into stock."""
+    pack = _get_pack(pack_id)
+    if not pack:
+        return _error("Variety pack not found", 404)
+    try:
+        at = parse_datetime((request.get_json(silent=True) or {}).get('at')) or datetime.now()
+    except BadRequest as e:
+        return _error(str(e))
+    bags = _wishlisted(pack)
+    if not bags:
+        return _error("That pack isn't on your wishlist any more.", 409)
+    for bag in bags:
+        _transition_with_undo(bag, 'stocked', at)
+    db.session.commit()
+    return jsonify([b.to_dict() for b in bags])
+
+
+@inventory_bp.route('/packs/<int:pack_id>/wishlist', methods=['DELETE'])
+@login_required
+def delete_wishlisted_pack(pack_id):
+    """Takes a pack off the wishlist, deleting its ciders' entries there."""
+    pack = _get_pack(pack_id)
+    if not pack:
+        return _error("Variety pack not found", 404)
+    bags = _wishlisted(pack)
+    if any(b.user_id != current_user.id for b in bags):
+        return _error("Only the person who added these can delete them.", 403)
+    for bag in bags:
+        db.session.delete(bag)
+    _delete_empty_packs()
+    db.session.commit()
+    return jsonify({"message": "Variety pack deleted."})
 
 
 @inventory_bp.route('/packs/<int:pack_id>', methods=['PUT'])

@@ -1,18 +1,6 @@
 <template>
   <v-card variant="elevated" elevation="2" class="py-3 pr-3" :class="reorderable ? 'pl-9' : 'pl-3'">
-    <v-btn
-      v-if="reorderable"
-      class="drag-handle"
-      icon
-      size="small"
-      variant="text"
-      title="Drag to reorder"
-      aria-label="Reorder: drag, or use the up and down arrow keys"
-      @keydown.up.prevent="moveByKey($event, 'up')"
-      @keydown.down.prevent="moveByKey($event, 'down')"
-    >
-      <v-icon>mdi-drag</v-icon>
-    </v-btn>
+    <DragHandle v-if="reorderable" @move="$emit('move', bag, $event)" />
     <div class="d-flex ga-3">
       <div class="bag-thumb flex-shrink-0 clickable-row" @click="$emit('view-beverage', bag.beverage_id)">
         <v-img
@@ -267,6 +255,7 @@
 </template>
 
 <script>
+import DragHandle from "./DragHandle.vue";
 import {
   DEFAULT_DOSE_G,
   FILL_LEVELS,
@@ -276,14 +265,15 @@ import {
   fillLabel,
   formatGrams,
   formatShortDate,
-  nameList,
   packLabel,
   releaseLabel,
+  sharingLabel,
   statusInfo,
   transitionLabel,
 } from "../inventory";
 
 export default {
+  components: { DragHandle },
   props: {
     bag: { type: Object, required: true },
     busy: { type: Boolean, default: false },
@@ -339,8 +329,7 @@ export default {
       return Boolean(this.bag.undo?.recent && !(this.inBoth && this.section === "stocked"));
     },
     sharingLabel() {
-      if (!this.bag.is_mine) return `From ${this.bag.owner?.name}`;
-      return this.bag.shared_with.length ? `Shared with ${nameList(this.bag.shared_with)}` : "";
+      return sharingLabel(this.bag);
     },
     // Coffee that can be dosed, split and so on.
     onHand() {
@@ -431,13 +420,6 @@ export default {
     packLabel,
     releaseLabel,
     fillLabel,
-    async moveByKey(event, where) {
-      const handle = event.currentTarget;
-      this.$emit("move", this.bag, where);
-      // Moving the card in the page can drop focus; keep it for the next press.
-      await this.$nextTick();
-      handle.focus();
-    },
     statusLabel(status) {
       return statusInfo(status, this.type).label || status;
     },
@@ -449,18 +431,6 @@ export default {
 </script>
 
 <style scoped>
-.drag-handle {
-  cursor: grab;
-  touch-action: none;
-  /* Centered on the full height of the card, in the space its wider left
-     padding leaves. Tall and slim for an easy grab. */
-  position: absolute;
-  left: 4px;
-  top: calc(50% - 32px);
-  width: 28px;
-  height: 64px;
-  border-radius: 4px;
-}
 .last-dose {
   white-space: nowrap;
   color: inherit;

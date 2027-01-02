@@ -104,3 +104,58 @@ def test_exclusive_from_the_add_form(client, flavors):
     assert client.put(url, json={'notes': 'x'}).get_json()['beverage']['details']['sold_in'] == ['Mad Chill']
     assert client.put(url, json={'pack_exclusive': False}).get_json()['beverage']['details']['sold_in'] is None
     assert add(client, flavors[1], pack_exclusive=True)['beverage']['details']['sold_in'] is None
+
+
+def pack_bags(client, pack):
+    bags = client.get('/api/bags').get_json()
+    return sorted((b for b in bags if (b['pack'] or {}).get('id') == pack['id']), key=lambda b: b['id'])
+
+
+def test_add_and_purchase_a_whole_pack(client, flavors):
+    resp = client.post('/api/packs', json={
+        'name': 'Mad Chill', 'brand': 'Angry Orchard', 'price': 18.99, 'size_ml': 355, 'url': 'https://x.example/p',
+        'flavors': [
+            {'beverage_id': flavors[0], 'quantity': 3, 'exclusive': False},
+            {'name': ' peach ', 'quantity': '3', 'exclusive': True},
+            {'name': 'Frost', 'quantity': 6, 'exclusive': True},
+        ],
+    })
+    pack = resp.get_json()
+    assert resp.status_code == 201 and pack['quantity'] == 12
+    bags = pack_bags(client, pack)
+    assert [(b['beverage']['name'], b['quantity'], b['status'], b['beverage']['details']['sold_in']) for b in bags] == [
+        ('Crisp', 3, 'wishlist', None), ('Peach', 3, 'wishlist', ['Mad Chill']), ('Frost', 6, 'wishlist', ['Mad Chill'])]
+    assert bags[1]['beverage_id'] == flavors[1] and {b['size_ml'] for b in bags} == {355}
+
+    url = f"/api/packs/{pack['id']}"
+    bought = client.post(f'{url}/purchase', json={'at': '2027-01-02T10:00'}).get_json()
+    assert {(b['status'], b['received_at']) for b in bought} == {('stocked', '2027-01-02')} and len(bought) == 3
+    assert client.post(f'{url}/purchase').status_code == 409
+    for b in bought[:2]:
+        assert client.post(f"/api/bags/{b['id']}/undo").get_json()['status'] == 'wishlist'
+    # Only what's still on the wishlist goes.
+    assert client.delete(f'{url}/wishlist').status_code == 200
+    assert [b['status'] for b in pack_bags(client, pack)] == ['stocked']
+
+
+def test_adding_a_pack_is_all_or_nothing(client, flavors):
+    good = {'name': 'P', 'brand': 'New Cidery', 'flavors': [{'name': 'One'}]}
+    for bad in (
+        {'name': ''}, {'brand': ''}, {'flavors': []}, {'flavors': ['x']}, {'price': -1}, {'status': 'open'},
+        {'flavors': [{'name': 'One'}, {'name': ' '}]}, {'flavors': [{'name': 'One'}, {'name': 'one'}]},
+        {'flavors': [{'name': 'One'}, {'beverage_id': 999}]}, {'flavors': [{'name': 'One'}, {'name': 'Two', 'quantity': 0}]},
+    ):
+        assert client.post('/api/packs', json={**good, **bad}).status_code == 400, bad
+    assert client.get('/api/bags').get_json() == [] and VarietyPack.query.count() == 0
+    assert CiderDetails.query.count() == 3
+    assert client.post('/api/packs', json={**good, 'status': 'stocked'}).status_code == 201
+
+
+def test_shared_wishlist_pack(client, other_client, flavors):
+    connect(client, other_client)
+    bag = add(client, flavors[0], shared_with=[me(other_client)], new_pack={'name': 'A'})
+    hidden = add(client, flavors[1], pack_id=bag['pack']['id'])
+    url = f"/api/packs/{bag['pack']['id']}"
+    assert other_client.delete(f'{url}/wishlist').status_code == 403
+    assert [b['id'] for b in other_client.post(f'{url}/purchase').get_json()] == [bag['id']]
+    assert get(client, hidden)['status'] == 'wishlist'

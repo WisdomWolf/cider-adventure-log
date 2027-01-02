@@ -8,7 +8,9 @@ export const RELEASE_NOTES = [
     items: [
       "Cider: tap Add to fridge to chill one at a time from what you have in stock (or all of them, from the menu). What's in the fridge gets its own section, with the Drink one button; for the rest, Drink one is in the menu.",
       "Cider can belong to a variety pack with one price. Pick the pack while adding or editing a flavor, or use Group as a variety pack in a cider's menu to group flavors you already have. Tick the flavors that are only sold in that pack, and it's noted on the cider itself.",
+      "Add a whole variety pack at once from Add cider. On your wishlist it's a single card, and Purchased moves every flavor into stock together.",
       "Cider on your wishlist now has a Purchased button instead of Ordered, like whiskey.",
+      "Wishlist items ask where to buy, rather than where you bought it.",
       "Photos of tall cans and bottles are no longer cut off at the top and bottom in your inventory.",
     ],
   },
